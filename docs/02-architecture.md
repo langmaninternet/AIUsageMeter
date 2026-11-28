@@ -66,8 +66,9 @@ struct IProvider {
     virtual ~IProvider() = default;
     virtual ProviderId id() const = 0;
     virtual std::expected<ProviderStatus, Error> fetch(const FetchContext&) = 0;
-    virtual std::expected<void, Error> prime(const PrimeOptions&) = 0;  // gửi "hi"
+    virtual std::expected<void, Error> prime(const PrimeOptions&) = 0;  // gửi "hi" (thêm ở M3)
     virtual ProviderCapabilities capabilities() const = 0;              // hỗ trợ prime? có số chính thức?
+    virtual ProcessQuery processQuery() const = 0;                      // cách nhận biết process của CLI
 };
 
 }  // namespace aum
@@ -105,3 +106,11 @@ struct IProvider {
 | macOS | `~/Library/Application Support/AIUsageMeter/`, `~/Library/Logs/AIUsageMeter/` |
 
 Lịch sử usage (để vẽ biểu đồ sau này) lưu dạng JSONL theo ngày, xoay vòng sau 90 ngày.
+
+## Ghi chú hiện thực (M1)
+
+- Interface platform hiện có trong `core/platform/platform.h`: `IHttpClient`, `ICredentialStore`, `IProcessScanner`, `IEnvironment`, `IClock`. `IOsScheduler`, `ICommandRunner` thêm ở M3; `IFileWatcher` thêm khi làm poll theo file ở M2.
+- Đọc file JSONL dùng `std::filesystem`/`fstream` ngay trong core (C++ chuẩn, chạy được trên cả Win và Mac), không qua interface.
+- `IProvider::fetch()` luôn trả `ProviderStatus` (lỗi nằm trong `lastError`), không trả `std::expected`, để UI vẫn hiện được phần dữ liệu còn lấy được (ví dụ số ước tính khi endpoint lỗi).
+- Claude: gọi endpoint tối đa 1 lần/60s; endpoint lỗi hoặc token hết hạn thì rơi về ước tính từ JSONL (`Estimated`). Codex: chỉ đọc phần cuối (1 MB) của tối đa 12 file session mới nhất trong 9 thư mục ngày gần nhất.
+- Process: Claude Code = `claude.exe` trừ bản Claude Desktop (đường dẫn chứa `AnthropicClaude`); Codex = `codex.exe` (không tính `codex-*.exe` phụ trợ); với `node.exe` thì xét command line.

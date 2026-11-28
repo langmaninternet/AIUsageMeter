@@ -1,0 +1,20 @@
+# aum.exe: shell Windows (platform services + UI) trên nền aum_core.
+add_library(aum_platform STATIC
+    platform/win_util.cpp
+    platform/win_http_client.cpp
+    platform/win_services.cpp
+)
+target_include_directories(aum_platform PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(aum_platform PUBLIC aum_core winhttp shell32 ole32)
+
+add_executable(aum WIN32
+    app/main.cpp
+    app/status_cli.cpp
+    ui/app_ui.cpp
+    app/aum.rc
+)
+target_link_libraries(aum PRIVATE aum_platform)
+if(MSVC)
+    # Manifest tự viết trong aum.rc (Per-Monitor V2 DPI, UTF-8 code page, common controls v6).
+    target_link_options(aum PRIVATE /MANIFEST:NO)
+endif()

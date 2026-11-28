@@ -11,11 +11,10 @@ Hướng dẫn cho AI coding agent (Claude Code, Codex, Gemini CLI, Copilot…) 
 
 ## Trạng thái hiện tại
 
-**Đang ở giai đoạn thiết kế, chưa có code.** Mọi quyết định nằm trong [docs/](docs/). Khi được giao việc:
+**Đang làm bản Windows.** M0 (kiểm chứng) và M1 (core + `aum --status`) đã xong; xem tiến độ ở [docs/07-roadmap.md](docs/07-roadmap.md). Mọi quyết định nằm trong [docs/](docs/). Khi được giao việc:
 
 - Đọc [docs/README.md](docs/README.md) trước để biết tài liệu nào liên quan.
 - Thiết kế trước, code sau. Thay đổi kiến trúc phải cập nhật docs (hoặc thêm ADR trong `docs/adr/`) trong cùng commit.
-- Chưa có lệnh build/test. Khi thêm CMake thì cập nhật mục [Build & test](#build--test) bên dưới.
 
 ## Cấu trúc repo
 
@@ -56,7 +55,19 @@ Nhiều nguồn dữ liệu (file JSONL của CLI, endpoint OAuth usage) **khôn
 
 ## Build & test
 
-_Chưa có. Sẽ cập nhật khi thêm CMake (milestone M1 trong [docs/07-roadmap.md](docs/07-roadmap.md))._
+Yêu cầu: Visual Studio 2022/2026 có workload C++ (MSVC x64). CMake và Ninja dùng bản đi kèm Visual Studio. Không có dependency bên thứ ba ([ADR 0002](docs/adr/0002-json-test-cpp-standard.md)).
+
+```powershell
+cd Win
+.\scriptsuild.ps1                  # debug: configure + build + chạy test
+.\scriptsuild.ps1 -Preset release  # release (tối ưu kích thước)
+.uildelease\srcum.exe --status          # in usage
+.uildelease\srcum.exe --status --json   # dạng JSON
+```
+
+- `build.ps1` tự tìm Visual Studio qua `vswhere` và nạp `vcvars64`. Trong Developer PowerShell có thể gọi thẳng `cmake --preset debug`, `cmake --build --preset debug`, `ctest --preset debug`.
+- Output: `Win/build/<preset>/` (đã gitignore). Test: `Win/build/<preset>/tests/aum_tests.exe [filter]`.
+- Test fixture nằm ở `Win/tests/fixtures/`, **chỉ chứa dữ liệu giả**.
 
 ## Git
 

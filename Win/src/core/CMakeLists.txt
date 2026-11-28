@@ -1,0 +1,16 @@
+# aum_core: logic dùng chung, C++ chuẩn, không include header của hệ điều hành.
+add_library(aum_core STATIC
+    model/types.cpp
+    model/snapshot_json.cpp
+    util/json.cpp
+    util/time.cpp
+    util/file.cpp
+    providers/claude/claude_parse.cpp
+    providers/claude/claude_provider.cpp
+    providers/codex/codex_parse.cpp
+    providers/codex/codex_provider.cpp
+    usage/usage_service.cpp
+    config/config.cpp
+)
+
+target_include_directories(aum_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

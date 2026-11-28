@@ -1,0 +1,6 @@
+{"type":"user","timestamp":"2026-11-28T02:59:00.000Z","message":{"role":"user","content":"hello"},"uuid":"u1"}
+{"type":"assistant","timestamp":"2026-11-28T03:00:10.000Z","uuid":"a1","message":{"id":"msg_fake_01","model":"claude-fake","role":"assistant","usage":{"input_tokens":10,"output_tokens":20,"cache_creation_input_tokens":100,"cache_read_input_tokens":1000}}}
+{"type":"assistant","timestamp":"2026-11-28T03:00:11.000Z","uuid":"a2","message":{"id":"msg_fake_01","model":"claude-fake","role":"assistant","usage":{"input_tokens":10,"output_tokens":20,"cache_creation_input_tokens":100,"cache_read_input_tokens":1000}}}
+not valid json {{{
+{"type":"assistant","timestamp":"2026-11-28T04:30:00.000Z","uuid":"a3","message":{"id":"msg_fake_02","model":"claude-fake","role":"assistant","usage":{"input_tokens":5,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}
+{"type":"assistant","timestamp":"2026-11-28T08:10:00.000Z","uuid":"a4","message":{"id":"msg_fake_03","model":"claude-fake","role":"assistant","usage":{"input_tokens":1,"output_tokens":2,"cache_creation_input_tokens":3,"cache_read_input_tokens":4}}}
