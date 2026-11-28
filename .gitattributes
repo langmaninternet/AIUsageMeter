@@ -1,0 +1,5 @@
+# Batch files need CRLF (cmd.exe misparses LF-only labels and blocks).
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.png binary
+*.ico binary

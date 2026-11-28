@@ -6,8 +6,8 @@
 - **No** MFC or Qt. The main app does not depend on the Windows App SDK, to keep the binary small and avoid installing a runtime.
 - **Widgets Board:** a separate `WidgetProvider` module (C++/WinRT + Windows App SDK). Only this module needs the Windows App SDK runtime. If the machine lacks the runtime, the main app still runs normally, just without the widget in the Win+W board. See [05-ui-widget.md](05-ui-widget.md#windows-taskbar-and-widgets-board).
 - **Taskbar mini meter:** a child window attached to `Shell_TrayWnd`, located in `Win/src/ui/taskbar/`.
-- **Packaging:** exe (static CRT) + a small installer (Inno Setup or WiX) + a sparse MSIX package to get package identity for the Widgets Board. Could go to the Microsoft Store later.
-- **Auto-start:** registry `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
+- **Packaging:** full MSIX published to the Microsoft Store and released with Store Release Manager ([ADR 0004](adr/0004-store-msix-distribution.md), [08-store-release.md](08-store-release.md)). The same `aum.exe` also runs unpackaged.
+- **Auto-start:** packaged: manifest `StartupTask`; plain exe: registry `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (`platform/win_autostart.cpp`).
 - **Platform service implementations:** `WinHttpClient`, `WinCredentialReader` (reads the JSON file), `ToolhelpProcessScanner` (gets the command line via `NtQueryInformationProcess` or WMI), `TaskSchedulerAdapter`, `ReadDirectoryChangesW` watcher, `CreateProcess` runner.
 
 ## macOS (priority 2): `Mac/`

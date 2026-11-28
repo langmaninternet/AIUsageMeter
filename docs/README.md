@@ -11,6 +11,7 @@ Read in order:
 | 05 | [UI / Widget](05-ui-widget.md) | Widget, tray and notification UI |
 | 06 | [Platforms](06-platforms.md) | Windows, macOS: differences and limitations |
 | 07 | [Roadmap](07-roadmap.md) | Milestones |
+| 08 | [Store release](08-store-release.md) | MSIX packaging, Store listing files, release via Store Release Manager |
 | — | [ADR](adr/) | Record of architecture decisions |
 
 Convention: unverified information is marked `⚠️ needs verification`.
