@@ -1,6 +1,7 @@
 #include "ui/app_ui.h"
 
 #include "config/config.h"
+#include "platform/win_autostart.h"
 #include "ui/format.h"
 #include "ui/taskbar_meter.h"
 #include "ui/tray_icon.h"
@@ -19,8 +20,6 @@ namespace {
 
 constexpr wchar_t kHostClass[] = L"AIUsageMeter.Host";
 constexpr wchar_t kMutexName[] = L"Local\\AIUsageMeter.SingleInstance";
-constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-constexpr wchar_t kRunValue[] = L"AIUsageMeter";
 
 constexpr UINT WM_APP_SNAPSHOT = WM_APP + 1; // lParam = UsageSnapshot* (heap, freed by the host)
 constexpr UINT WM_APP_TRAY = WM_APP + 2;
@@ -40,36 +39,6 @@ enum MenuId : UINT {
 
 SysSeconds nowSeconds() {
     return std::chrono::time_point_cast<std::chrono::seconds>(std::chrono::system_clock::now());
-}
-
-std::wstring exePath() {
-    wchar_t buf[MAX_PATH * 2];
-    DWORD n = GetModuleFileNameW(nullptr, buf, static_cast<DWORD>(std::size(buf)));
-    return std::wstring(buf, n);
-}
-
-bool autoStartEnabled() {
-    wchar_t buf[MAX_PATH * 2];
-    DWORD size = sizeof buf;
-    if (RegGetValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, RRF_RT_REG_SZ, nullptr, buf, &size) != ERROR_SUCCESS) {
-        return false;
-    }
-    return std::wstring(buf).find(exePath()) != std::wstring::npos;
-}
-
-void setAutoStart(bool enable) {
-    HKEY key = nullptr;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_SET_VALUE, &key) != ERROR_SUCCESS) {
-        return;
-    }
-    if (enable) {
-        std::wstring cmd = L"\"" + exePath() + L"\"";
-        RegSetValueExW(key, kRunValue, 0, REG_SZ, reinterpret_cast<const BYTE*>(cmd.c_str()),
-                       static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t)));
-    } else {
-        RegDeleteValueW(key, kRunValue);
-    }
-    RegCloseKey(key);
 }
 
 // Set the timer for the start of the next minute so countdowns tick on time (CPU ~0% in between).
@@ -213,7 +182,7 @@ private:
         item(IdTopmost, L"Always on top", m_cfg.widget.alwaysOnTop);
         item(IdCompact, L"Compact", m_cfg.widget.compact);
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        item(IdAutoStart, L"Start with Windows", autoStartEnabled());
+        item(IdAutoStart, L"Start with Windows", win::autoStartEnabled());
         item(IdOpenConfig, L"Open settings folder");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         item(IdExit, L"Exit");
@@ -249,8 +218,8 @@ private:
             save();
             break;
         case IdAutoStart:
-            setAutoStart(!autoStartEnabled());
-            m_cfg.autoStart = autoStartEnabled();
+            win::setAutoStart(!win::autoStartEnabled());
+            m_cfg.autoStart = win::autoStartEnabled();
             save();
             break;
         case IdOpenConfig: {
