@@ -1,6 +1,6 @@
 #pragma once
 
-// Notification rules (docs/05-ui-widget.md#thông-báo): each window alerts once at 80% and once at 95%,
+// Notification rules (docs/05-ui-widget.md#notifications): each window alerts once at 80% and once at 95%,
 // and alerts when the window resets. Pure logic; the UI only displays.
 
 #include "model/types.h"

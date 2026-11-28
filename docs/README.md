@@ -1,16 +1,16 @@
-# Tài liệu thiết kế
+# Design documents
 
-Đọc theo thứ tự:
+Read in order:
 
-| # | Tài liệu | Nội dung |
+| # | Document | Contents |
 |---|----------|----------|
-| 01 | [Tổng quan](01-overview.md) | Vấn đề, mục tiêu, phạm vi, tên sản phẩm |
-| 02 | [Kiến trúc](02-architecture.md) | Logic C++ dùng chung + UI native, luồng dữ liệu |
-| 03 | [Providers](03-providers.md) | Lấy usage và giờ reset của từng AI CLI như thế nào |
-| 04 | [Scheduler](04-scheduler.md) | Thuật toán "prime" để căn giờ reset theo kế hoạch |
-| 05 | [UI / Widget](05-ui-widget.md) | Giao diện widget, tray, thông báo |
-| 06 | [Nền tảng](06-platforms.md) | Windows, macOS: khác biệt và giới hạn |
-| 07 | [Roadmap](07-roadmap.md) | Các milestone |
-| — | [ADR](adr/) | Ghi lại các quyết định kiến trúc |
+| 01 | [Overview](01-overview.md) | Problem, goals, scope, product name |
+| 02 | [Architecture](02-architecture.md) | Shared C++ logic + native UI, data flow |
+| 03 | [Providers](03-providers.md) | How usage and reset times are obtained for each AI CLI |
+| 04 | [Scheduler](04-scheduler.md) | The "prime" algorithm for aligning resets with a plan |
+| 05 | [UI / Widget](05-ui-widget.md) | Widget, tray and notification UI |
+| 06 | [Platforms](06-platforms.md) | Windows, macOS: differences and limitations |
+| 07 | [Roadmap](07-roadmap.md) | Milestones |
+| — | [ADR](adr/) | Record of architecture decisions |
 
-Quy ước: thông tin chưa kiểm chứng được đánh dấu `⚠️ cần xác minh`.
+Convention: unverified information is marked `⚠️ needs verification`.

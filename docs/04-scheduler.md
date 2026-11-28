@@ -1,17 +1,17 @@
-# 04. Scheduler: căn giờ reset theo kế hoạch
+# 04. Scheduler: aligning resets with a plan
 
-## Ý tưởng
+## Idea
 
-Với Claude Code và Codex, window 5 giờ **bắt đầu từ request đầu tiên** sau khi window trước hết hạn. Gửi một request tối thiểu (`hi`) vào giờ đã chọn sẽ cố định giờ bắt đầu window, và vì vậy cố định giờ reset.
+For Claude Code and Codex, the 5-hour window **starts at the first request** after the previous window expires. Sending a minimal request (`hi`) at a chosen time pins the window's start time, and therefore pins the reset time.
 
-Ví dụ, làm việc 9:00–18:00, window L = 5h:
+Example, working 9:00–18:00, window L = 5h:
 
-| | Các window | Số window chạm giờ làm |
+| | Windows | Windows touching work hours |
 |---|---|---|
-| Không prime | 9:00–14:00, 14:00–19:00 | 2 |
-| Prime lúc 6:00 | 6:00–11:00, 11:00–16:00, 16:00–21:00 | **3** |
+| No prime | 9:00–14:00, 14:00–19:00 | 2 |
+| Prime at 6:00 | 6:00–11:00, 11:00–16:00, 16:00–21:00 | **3** |
 
-Tổng quota không tăng. Người dùng chỉ được dùng quota của window đầu sớm hơn và nhận reset khi đang làm việc thay vì lúc đã nghỉ.
+The total quota does not increase. The user simply gets to use the first window's quota earlier and receives resets while working instead of after hours.
 
 ## Input
 
@@ -21,15 +21,15 @@ Tổng quota không tăng. Người dùng chỉ được dùng quota của windo
     "timezone": "Asia/Ho_Chi_Minh",
     "workdays": {
       "mon-fri": { "start": "09:00", "end": "18:00" },
-      "sat": null                          // null = không prime
+      "sat": null                          // null = no prime
     },
     "providers": {
       "claude": {
         "enabled": true,
         "mode": "auto",                    // auto | manual
-        "firstResetAfter": "02:00",        // auto: reset đầu tiên sau giờ bắt đầu làm bao lâu
-        "manualResets": ["11:00", "16:00"],// manual: giờ reset mong muốn
-        "chain": true,                     // prime tiếp ngay tại mỗi mốc reset trong giờ làm
+        "firstResetAfter": "02:00",        // auto: how long after work starts the first reset happens
+        "manualResets": ["11:00", "16:00"],// manual: desired reset times
+        "chain": true,                     // prime again right at each reset during work hours
         "model": "haiku",
         "prompt": "hi"
       }
@@ -38,56 +38,56 @@ Tổng quota không tăng. Người dùng chỉ được dùng quota của windo
 }
 ```
 
-## Thuật toán lập kế hoạch
+## Planning algorithm
 
-Với mỗi ngày làm việc, mỗi provider có `capabilities().canPrime`:
+For each workday, for each provider with `capabilities().canPrime`:
 
 ```
-L        = độ dài window (5h, đọc từ provider)
-W0, W1   = giờ bắt đầu, kết thúc làm việc
+L        = window length (5h, read from the provider)
+W0, W1   = work start and end times
 T1       = (auto) W0 + firstResetAfter   |  (manual) manualResets[0]
-Resets   = [T1, T1+L, T1+2L, …] cho tới khi < W1   (manual: lấy đúng danh sách người dùng nhập)
+Resets   = [T1, T1+L, T1+2L, …] while < W1   (manual: exactly the list the user entered)
 
-Prime đầu ngày:   P0 = T1 − L                  → mở window kết thúc tại T1
-Prime nối (chain): Pk = Resets[k-1] + 1 phút   → mở window mới ngay khi reset,
-                                                  kể cả khi người dùng đang nghỉ trưa
+Start-of-day prime: P0 = T1 − L                  → opens a window ending at T1
+Chain prime:        Pk = Resets[k-1] + 1 minute  → opens a new window right at the reset,
+                                                    even while the user is on lunch break
 ```
 
-Ràng buộc và xử lý:
+Constraints and handling:
 
-1. **P0 rơi vào lúc window cũ còn hiệu lực** (ví dụ làm khuya hôm trước): request `hi` sẽ chỉ tính vào window cũ, không mở window mới. Trước P0, nếu snapshot cho biết `resetsAt > P0` thì dời prime tới `resetsAt + 1 phút` và cảnh báo "lệch kế hoạch X phút".
-2. **Chain khi người dùng vừa dùng xong:** nếu tại Pk đã có window mới (do người dùng tự gõ), bỏ qua lần prime đó. Prime khi đó vô hại nhưng không cần thiết.
-3. **Quota tuần sắp hết** (> 95%): không prime, chỉ thông báo.
-4. **Provider có reset cố định** (Gemini, Copilot): không lập lịch, UI ẩn tùy chọn prime.
+1. **P0 falls while an old window is still active** (e.g. working late the night before): the `hi` request would only count toward the old window and not open a new one. Before P0, if the snapshot shows `resetsAt > P0`, move the prime to `resetsAt + 1 minute` and warn "off plan by X minutes".
+2. **Chain right after the user has been working:** if a new window already exists at Pk (because the user typed something), skip that prime. Priming then would be harmless but unnecessary.
+3. **Weekly quota nearly exhausted** (> 95%): do not prime, only notify.
+4. **Providers with fixed resets** (Gemini, Copilot): no scheduling; the UI hides the prime option.
 
 ## Calibration
 
-Giờ bắt đầu window thực tế có thể bị làm tròn (ví dụ xuống đầu giờ). ⚠️ Cần xác minh cho từng provider. Sau mỗi lần prime:
+The actual window start time may be rounded (e.g. down to the hour). ⚠️ Needs verification for each provider. After every prime:
 
-1. Đọc lại `resetsAt` (Claude: usage endpoint; Codex: event `token_count` mới).
-2. Ghi `observedStart = resetsAt − L` và độ lệch `observedStart − primeTime`.
-3. Sau ≥ 3 mẫu, suy ra quy luật làm tròn (`none` / `floorHour` / …) và lưu vào `state.json`. Từ đó planner tính P0 theo quy luật này. Ví dụ với `floorHour`: muốn window 6:00–11:00 thì prime lúc 6:05 vẫn ra đúng kết quả, và tránh được rủi ro prime lúc 5:59 rơi sang 5:00.
+1. Re-read `resetsAt` (Claude: usage endpoint; Codex: new `token_count` event).
+2. Record `observedStart = resetsAt − L` and the offset `observedStart − primeTime`.
+3. After ≥ 3 samples, infer the rounding rule (`none` / `floorHour` / …) and save it in `state.json`. From then on the planner computes P0 using this rule. Example with `floorHour`: to get a 6:00–11:00 window, priming at 6:05 still gives the right result and avoids the risk of a 5:59 prime falling into 5:00.
 
-## Thực thi
+## Execution
 
-Lịch được **đồng bộ xuống scheduler của hệ điều hành** để vẫn chạy khi app đã đóng:
+The schedule is **synced to the operating-system scheduler** so it still runs when the app is closed:
 
-| Nền tảng | Cơ chế | Ghi chú |
-|----------|--------|---------|
-| Windows | Task Scheduler qua COM `ITaskService`, folder `\AIUsageMeter\` | `WakeToRun` + `StartWhenAvailable`; chạy với quyền user hiện tại, không cần admin |
-| macOS | LaunchAgent `~/Library/LaunchAgents/…plist` với `StartCalendarInterval` | launchd không tự đánh thức máy; muốn đánh thức cần `pmset` (quyền root). Ghi rõ giới hạn này trên UI |
+| Platform | Mechanism | Notes |
+|----------|-----------|-------|
+| Windows | Task Scheduler via COM `ITaskService`, folder `\AIUsageMeter\` | `WakeToRun` + `StartWhenAvailable`; runs as the current user, no admin needed |
+| macOS | LaunchAgent `~/Library/LaunchAgents/…plist` with `StartCalendarInterval` | launchd does not wake the machine; waking requires `pmset` (root). State this limitation clearly in the UI |
 
-Mỗi task chạy `aum.exe --prime <provider> --plan-id <id>`. Chế độ headless:
+Each task runs `aum.exe --prime <provider> --plan-id <id>`. Headless mode:
 
-1. Kiểm tra lại điều kiện (ràng buộc 1–3 ở trên) ngay lúc chạy.
-2. Nếu trễ hơn `maxLateness` (mặc định 120 phút) so với giờ dự kiến, ví dụ do máy tắt, thì bỏ qua và ghi log.
-3. Chạy lệnh prime qua `ICommandRunner`, timeout 60s, thử lại 3 lần (sau 1, 2, 4 phút) nếu lỗi mạng.
-4. Calibration, ghi kết quả vào `prime-log.jsonl`, gửi notification nếu thất bại.
+1. Re-check the conditions (constraints 1–3 above) at run time.
+2. If later than `maxLateness` (default 120 minutes) relative to the planned time, e.g. because the machine was off, skip and log it.
+3. Run the prime command via `ICommandRunner`, 60s timeout, retry 3 times (after 1, 2, 4 minutes) on network errors.
+4. Calibrate, write the result to `prime-log.jsonl`, send a notification on failure.
 
-`PrimeScheduler` dùng chiến lược **reconcile**: mỗi lần tính lại kế hoạch thì so sánh với các task đang có trong folder `\AIUsageMeter\`, rồi thêm, sửa, xóa cho khớp. Không xóa task nằm ngoài folder này.
+`PrimeScheduler` uses a **reconcile** strategy: each time the plan is recomputed, it is compared with the existing tasks in the `\AIUsageMeter\` folder, and tasks are added, updated and deleted to match. Tasks outside this folder are never deleted.
 
-## Rủi ro
+## Risks
 
-- **Máy ngủ hoặc wake timer bị tắt** (thường gặp khi laptop chạy pin): prime bị lỡ. Giảm thiểu: `StartWhenAvailable` và UI cảnh báo khi phát hiện wake timer bị tắt.
-- **Điều khoản sử dụng:** prime là request hợp lệ, gửi bằng tài khoản của chính người dùng, với tần suất rất thấp (vài lần/ngày). Không chạy prime theo vòng lặp dày đặc. Planner giới hạn tối đa 6 lần prime/ngày/provider.
-- **Định dạng CLI thay đổi:** lệnh prime được cấu hình được (template), người dùng sửa được mà không cần chờ bản cập nhật.
+- **The machine sleeps or wake timers are disabled** (common on laptops on battery): the prime is missed. Mitigation: `StartWhenAvailable`, and a UI warning when disabled wake timers are detected.
+- **Terms of service:** a prime is a legitimate request sent with the user's own account, at a very low frequency (a few times per day). Never run primes in a tight loop. The planner caps primes at 6 per day per provider.
+- **CLI format changes:** the prime command is configurable (template), so the user can edit it without waiting for an update.

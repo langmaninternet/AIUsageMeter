@@ -1,3 +1,3 @@
 # IOS
 
-Tính sau. Chưa có thiết kế và chưa có code.
+Later. No design and no code yet.

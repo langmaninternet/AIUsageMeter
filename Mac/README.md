@@ -1,5 +1,5 @@
 # Mac
 
-App macOS (menu bar + WidgetKit). Dùng lại phần logic C++ trong `Win/src/core/`. Milestone M4. Chưa có code.
+macOS app (menu bar + WidgetKit). Reuses the C++ logic in `Win/src/core/`. Milestone M4. No code yet.
 
-Thiết kế: [docs/06-platforms.md](../docs/06-platforms.md)
+Design: [docs/06-platforms.md](../docs/06-platforms.md)

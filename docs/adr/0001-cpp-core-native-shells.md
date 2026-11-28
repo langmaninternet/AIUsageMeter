@@ -1,26 +1,26 @@
-# ADR 0001: Core C++20 dùng chung + UI native theo từng nền tảng
+# ADR 0001: Shared C++20 core + native UI per platform
 
-- **Trạng thái:** Đã chấp nhận
-- **Ngày:** 2026-11-28
+- **Status:** Accepted
+- **Date:** 2026-11-28
 
-## Bối cảnh
+## Context
 
-App chạy nền thường trực nên cần rất nhẹ. Trước mắt hỗ trợ Windows và macOS; iOS/Android tính sau.
+The app runs permanently in the background, so it must be very lightweight. Windows and macOS are supported first; iOS/Android come later.
 
-## Các phương án
+## Options
 
-| Phương án | Ưu | Nhược |
-|-----------|----|-------|
-| Electron / Tauri | Một codebase UI | Electron: 100+ MB RAM. Tauri: phụ thuộc WebView2, vẫn nặng hơn native |
-| Qt | Đa nền tảng, C++ | Binary và runtime lớn (> 20 MB), giấy phép phức tạp |
-| .NET / WinUI | Viết nhanh trên Windows | Cần runtime; không dùng lại được trên Mac |
-| **Core C++ + UI native** | Nhỏ nhất, widget đúng chuẩn từng OS (Win32, WidgetKit) | Phải viết UI riêng cho từng nền tảng |
+| Option | Pros | Cons |
+|--------|------|------|
+| Electron / Tauri | One UI codebase | Electron: 100+ MB RAM. Tauri: depends on WebView2, still heavier than native |
+| Qt | Cross-platform, C++ | Large binary and runtime (> 20 MB), complicated licensing |
+| .NET / WinUI | Fast to write on Windows | Needs a runtime; not reusable on Mac |
+| **C++ core + native UI** | Smallest, widgets that follow each OS's standards (Win32, WidgetKit) | UI must be written separately for each platform |
 
-## Quyết định
+## Decision
 
-Logic (provider, parse, scheduler, config) viết bằng C++20, không phụ thuộc OS, đặt tại `Win/src/core/` (không tạo thư mục `Core/` ở gốc để repo gọn). Mỗi nền tảng có một shell native mỏng: Win32/Direct2D, Swift/SwiftUI. Shell hiện thực các interface platform service do `core/` định nghĩa; `Mac/` tham chiếu `Win/src/core/` qua CMake.
+The logic (providers, parsing, scheduler, config) is written in OS-independent C++20 and lives in `Win/src/core/` (no `Core/` folder at the root, to keep the repo tidy). Each platform has a thin native shell: Win32/Direct2D, Swift/SwiftUI. The shell implements the platform service interfaces defined by `core/`; `Mac/` references `Win/src/core/` via CMake.
 
-## Hệ quả
+## Consequences
 
-- Phần UI phải viết lặp lại cho mỗi nền tảng, nhưng phần này mỏng và mỗi nơi chỉ có vài màn hình.
-- `core/` phải test được độc lập (fake platform service), nên logic không được rò rỉ vào shell.
+- The UI has to be written again for each platform, but it is thin and each platform has only a few screens.
+- `core/` must be testable on its own (fake platform services), so logic must not leak into the shell.

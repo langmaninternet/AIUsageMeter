@@ -1,49 +1,49 @@
-# 01. Tổng quan
+# 01. Overview
 
-## Vấn đề
+## Problem
 
-Người dùng nhiều AI CLI theo gói thuê bao (Claude Pro/Max, ChatGPT Plus/Pro cho Codex, Gemini…) gặp ba vấn đề:
+People who use several subscription-based AI CLIs (Claude Pro/Max, ChatGPT Plus/Pro for Codex, Gemini…) face three problems:
 
-1. **Không biết còn bao nhiêu quota.** Mỗi CLI có cách xem riêng (`/usage`, `/status`…), phải mở từng cái.
-2. **Không biết khi nào reset.** Cửa sổ giới hạn 5 giờ của Claude/Codex bắt đầu tính **từ tin nhắn đầu tiên**, nên giờ reset trôi theo thời điểm bắt đầu làm việc.
-3. **Giờ reset rơi vào lúc bất tiện.** Ví dụ: bắt đầu lúc 9:00, hết quota lúc 11:00, đến 14:00 mới reset, mất 3 tiếng giữa ngày làm việc.
+1. **They don't know how much quota is left.** Each CLI has its own way to check (`/usage`, `/status`…), and each has to be opened separately.
+2. **They don't know when it resets.** The 5-hour limit window of Claude/Codex starts counting **from the first message**, so the reset time drifts with when work starts.
+3. **The reset lands at an inconvenient time.** Example: start at 9:00, run out of quota at 11:00, no reset until 14:00, losing 3 hours in the middle of the workday.
 
-## Giải pháp
+## Solution
 
-Một widget nhỏ luôn hiện trên desktop:
+A small widget always visible on the desktop:
 
-- **Meter**: thanh % đã dùng cho từng provider và từng window (5h / tuần / ngày), đồng hồ đếm ngược tới giờ reset, chấm báo CLI nào đang chạy.
-- **Scheduler**: tự gửi `hi` (model rẻ nhất) vào giờ đã tính, để mở window sớm và đặt giờ reset vào chỗ có lợi. Ví dụ: mồi lúc 6:00, window chạy 6:00–11:00; bắt đầu làm lúc 9:00, dùng hết quota tới 11:00 thì được reset ngay, có window mới 11:00–16:00.
+- **Meter**: a used-% bar for each provider and each window (5h / weekly / daily), a countdown to the reset, and a dot showing which CLI is running.
+- **Scheduler**: automatically sends `hi` (cheapest model) at a computed time to open the window early and place the reset where it helps. Example: prime at 6:00, the window runs 6:00–11:00; start work at 9:00, use up the quota by 11:00 and get a reset right away, with a new window 11:00–16:00.
 
-## Mục tiêu
+## Goals
 
-| Mục tiêu | Chỉ tiêu |
-|----------|----------|
-| Nhỏ gọn | Exe Windows < 2 MB, RAM idle < 20 MB, CPU idle ~0% |
-| Chính xác | Ưu tiên số liệu chính thức từ provider; số ước tính phải ghi rõ "ước tính" |
-| Riêng tư | Không telemetry, không server trung gian, token không rời khỏi máy |
-| Tin cậy | Lịch prime vẫn chạy khi app đóng (nhờ scheduler của hệ điều hành) |
+| Goal | Target |
+|------|--------|
+| Small | Windows exe < 2 MB, idle RAM < 20 MB, idle CPU ~0% |
+| Accurate | Prefer official figures from the provider; estimated figures must be clearly labeled "estimated" |
+| Private | No telemetry, no intermediary server, tokens never leave the machine |
+| Reliable | The prime schedule still runs when the app is closed (via the operating-system scheduler) |
 
-## Không làm (ít nhất ở v1)
+## Non-goals (at least for v1)
 
-- Không tính chi phí API (đã có ccusage và các công cụ khác làm việc này). Có thể thêm sau.
-- Không proxy hay chặn request của CLI.
-- Không lách giới hạn. Scheduler chỉ chọn **thời điểm bắt đầu** window bằng một request hợp lệ của chính người dùng, không tăng tổng quota.
+- No API cost calculation (ccusage and other tools already do this). Could be added later.
+- No proxying or intercepting of CLI requests.
+- No circumventing limits. The scheduler only chooses the **start time** of a window via a legitimate request from the user themself; it does not increase the total quota.
 
-## Người dùng mục tiêu
+## Target users
 
-Developer dùng 1–3 AI CLI hằng ngày theo gói thuê bao, chủ yếu trên Windows và macOS.
+Developers who use 1–3 AI CLIs daily on a subscription, mainly on Windows and macOS.
 
-## Tên sản phẩm
+## Product name
 
-Tên mã trong code: **AIUsageMeter** (namespace `aum`). Các ứng viên cho tên sản phẩm:
+Code name: **AIUsageMeter** (namespace `aum`). Product name candidates:
 
-| Tên | Ý nghĩa | Nhận xét |
-|-----|---------|----------|
-| **TokenTide** ⭐ | Thủy triều token: lên xuống theo chu kỳ, có "bảng con nước" dự báo trước | Hợp cả hai tính năng (meter + lịch reset), dễ nhớ, dễ làm logo |
-| QuotaPulse | Nhịp đập của quota | Ngắn, gợi cảm giác real-time |
-| ResetClock | Đồng hồ reset | Rất rõ nghĩa nhưng hơi khô |
-| LimitLens | Ống kính soi giới hạn | Nhấn mạnh phần meter, không thể hiện scheduler |
-| Cadence | Nhịp đều | Nhấn mạnh phần lập lịch, hơi chung chung |
+| Name | Meaning | Remarks |
+|------|---------|---------|
+| **TokenTide** ⭐ | The tide of tokens: rises and falls in cycles, with a "tide table" that forecasts ahead | Fits both features (meter + reset schedule), memorable, easy to make a logo for |
+| QuotaPulse | The pulse of the quota | Short, suggests real-time |
+| ResetClock | Reset clock | Very clear but a bit dry |
+| LimitLens | A lens on the limits | Emphasizes the meter, doesn't convey the scheduler |
+| Cadence | A steady rhythm | Emphasizes scheduling, somewhat generic |
 
-Đề xuất: **TokenTide**. Trước khi chốt cần kiểm tra trùng tên trên GitHub, Microsoft Store, App Store, Google Play và tên miền.
+Proposal: **TokenTide**. Before deciding, check for name collisions on GitHub, Microsoft Store, App Store, Google Play and domain names.

@@ -1,6 +1,6 @@
 #pragma once
 
-// Desktop widget: borderless rounded window, drawn with Direct2D (docs/05-ui-widget.md#bố-cục-widget).
+// Desktop widget: borderless rounded window, drawn with Direct2D (docs/05-ui-widget.md#widget-layout-default-size-320auto).
 // Redraws only when the snapshot changes or each minute (countdown); no continuous render loop.
 
 #include "config/config.h"

@@ -1,118 +1,118 @@
 # 05. UI / Widget
 
-## Các bề mặt
+## Surfaces
 
-| Bề mặt | Windows | macOS |
-|--------|---------|-------|
-| Taskbar mini meter | Ô nhỏ nằm trên taskbar, kiểu ô thời tiết (xem bên dưới) | Menu bar item: % + đếm ngược |
-| Widgets Board | Widget trong bảng Win+W, giống widget Thời tiết | Widget WidgetKit (desktop / Notification Center) |
-| Widget desktop | Cửa sổ borderless, bo góc, Mica/Acrylic, ghim desktop hoặc always-on-top | (WidgetKit ở trên) |
-| Tray | Icon vẽ động: vòng tròn % của provider gần chạm giới hạn nhất, tooltip ghi chi tiết | — |
-| Cài đặt | Cửa sổ Settings (Win32 dialog thuần) | SwiftUI Settings |
-| Thông báo | Toast (WinRT `ToastNotificationManager`) | `UserNotifications` |
+| Surface | Windows | macOS |
+|---------|---------|-------|
+| Taskbar mini meter | Small tile on the taskbar, like the weather tile (see below) | Menu bar item: % + countdown |
+| Widgets Board | Widget in the Win+W board, like the Weather widget | WidgetKit widget (desktop / Notification Center) |
+| Desktop widget | Borderless, rounded window, Mica/Acrylic, pinned to the desktop or always-on-top | (WidgetKit above) |
+| Tray | Dynamically drawn icon: % ring of the provider closest to its limit, tooltip with details | — |
+| Settings | Settings window (plain Win32 dialog) | SwiftUI Settings |
+| Notifications | Toast (WinRT `ToastNotificationManager`) | `UserNotifications` |
 
-## Windows: chế độ hiển thị linh động
+## Windows: flexible display modes
 
-Người dùng bật/tắt từng bề mặt riêng trong Settings:
+The user turns each surface on/off separately in Settings:
 
 ```jsonc
 "display": {
-  "taskbarMeter": true,    // ô nhỏ trên taskbar
-  "widgetsBoard": true,    // widget trong bảng Win+W
-  "desktopWidget": false,  // cửa sổ widget trên desktop
+  "taskbarMeter": true,    // small tile on the taskbar
+  "widgetsBoard": true,    // widget in the Win+W board
+  "desktopWidget": false,  // widget window on the desktop
   "trayIcon": "auto"       // auto | always
 }
 ```
 
-**Quy tắc bắt buộc: luôn có ít nhất một chỗ nhìn thấy app trên taskbar.**
+**Mandatory rule: there is always at least one place on the taskbar where the app is visible.**
 
-- Có widget hiện trên taskbar (taskbar meter đang bật và gắn thành công) → không hiện tray icon (trừ khi `trayIcon = "always"`).
-- Không có widget nào hiện trên taskbar → **tự động hiện tray icon**.
+- A widget is visible on the taskbar (taskbar meter enabled and attached successfully) → no tray icon (unless `trayIcon = "always"`).
+- No widget is visible on the taskbar → **show the tray icon automatically**.
 
-"Không có widget hiện" gồm các trường hợp:
+"No widget visible" covers these cases:
 
-| Trường hợp | Cách phát hiện |
-|------------|----------------|
-| Người dùng tắt taskbar meter trong app | Config |
-| Gắn mini meter vào taskbar thất bại (Explorer đổi cấu trúc, đang khởi động lại) | Kết quả gắn; message `TaskbarCreated` |
-| Taskbar tự ẩn, hoặc màn hình chính đổi | `SHAppBarMessage(ABM_GETSTATE)`, `WM_DISPLAYCHANGE` |
-| Người dùng chỉ bật Widgets Board nhưng **tắt nút Widgets của Windows** trên taskbar | Registry `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\TaskbarDa` = 0. ⚠️ Cần xác minh trên bản Windows mới |
-| Máy không có Windows App SDK runtime / không đăng ký được Widgets Board | Lỗi khi đăng ký provider |
+| Case | How it is detected |
+|------|--------------------|
+| The user turned off the taskbar meter in the app | Config |
+| Attaching the mini meter to the taskbar failed (Explorer changed its structure, is restarting) | Attach result; `TaskbarCreated` message |
+| The taskbar auto-hides, or the primary monitor changed | `SHAppBarMessage(ABM_GETSTATE)`, `WM_DISPLAYCHANGE` |
+| The user only enabled the Widgets Board but **turned off the Windows Widgets button** on the taskbar | Registry `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\TaskbarDa` = 0. ⚠️ Needs verification on newer Windows builds |
+| The machine lacks the Windows App SDK runtime / the Widgets Board cannot be registered | Error when registering the provider |
 
-Lưu ý: Widgets Board **chỉ là màn hình phụ**. Nó nằm trong bảng Win+W, không luôn hiện, nên bật Widgets Board không thay thế được tray icon hay taskbar meter.
+Note: the Widgets Board is **only a secondary surface**. It lives in the Win+W board and is not always visible, so enabling the Widgets Board cannot replace the tray icon or the taskbar meter.
 
-Hệ quả cho code:
+Consequences for the code:
 
-- `DisplayManager` (nằm trong `Win/src/ui/`) giữ trạng thái thật của từng bề mặt (đang bật trong config và có hiển thị được không). Nó tính lại khi config đổi hoặc khi có sự kiện từ Explorer.
-- Tray icon tạo và hủy động qua `Shell_NotifyIcon(NIM_ADD/NIM_DELETE)`.
-- Menu chuột phải (Settings, Tạm dừng scheduler, Thoát) có ở **cả** tray icon và taskbar meter. Người dùng luôn mở được Settings, ở bất kỳ chế độ nào.
-- Settings không cho tắt đồng thời mọi bề mặt. Nếu người dùng tắt hết, tray icon vẫn hiện.
+- `DisplayManager` (in `Win/src/ui/`) holds the actual state of each surface (enabled in config and whether it can be shown). It recomputes when the config changes or when an Explorer event arrives.
+- The tray icon is created and destroyed dynamically via `Shell_NotifyIcon(NIM_ADD/NIM_DELETE)`.
+- The right-click menu (Settings, Pause scheduler, Exit) exists on **both** the tray icon and the taskbar meter. The user can always open Settings, in any mode.
+- Settings does not allow turning off every surface at once. If the user turns them all off, the tray icon still shows.
 
-## Windows: taskbar và Widgets Board
+## Windows: taskbar and Widgets Board
 
-Ô thời tiết ở góc trái taskbar Windows 11 là **nút của Widgets Board**, và nội dung của nó do Microsoft kiểm soát. App bên thứ ba **không được đặt nội dung riêng vào ô đó**. ⚠️ Cần xác minh lại với bản Windows mới nhất. Để có trải nghiệm tương tự, app làm hai thứ:
+The weather tile at the left corner of the Windows 11 taskbar is **the Widgets Board button**, and its content is controlled by Microsoft. Third-party apps **cannot put their own content in that tile**. ⚠️ Needs verification against the latest Windows build. To get a similar experience, the app does two things:
 
-**1. Taskbar mini meter** (giống cách TrafficMonitor làm):
+**1. Taskbar mini meter** (similar to how TrafficMonitor does it):
 
 ```
 ┌───────────────────┐
-│ ◔  C 68% · 1:42   │   ◔ = vòng tròn %, màu theo mức (xanh/vàng/đỏ)
-│    X 12% · 3:05   │   C = Claude, X = Codex; 1 hoặc 2 dòng tùy chiều cao taskbar
+│ ◔  C 68% · 1:42   │   ◔ = % ring, colored by level (green/yellow/red)
+│    X 12% · 3:05   │   C = Claude, X = Codex; 1 or 2 lines depending on taskbar height
 └───────────────────┘
 ```
 
-- Một cửa sổ con nhỏ được gắn vào taskbar (`Shell_TrayWnd`), đặt ở vùng trống cạnh khay hệ thống hoặc góc trái (người dùng chọn). Hover hiện tooltip chi tiết, click mở widget đầy đủ.
-- Phải tự xử lý các trường hợp: taskbar căn giữa/căn trái, nhiều màn hình, đổi DPI, Explorer khởi động lại (bắt message `TaskbarCreated` để gắn lại), taskbar tự ẩn.
-- Rủi ro: cách này dựa vào cấu trúc cửa sổ nội bộ của Explorer, có thể hỏng sau một bản cập nhật Windows. Vì vậy cần có cơ chế dự phòng: nếu gắn không được thì chuyển sang cửa sổ nổi always-on-top đặt sát trên taskbar.
+- A small child window is attached to the taskbar (`Shell_TrayWnd`), placed in the empty area next to the system tray or at the left corner (user's choice). Hover shows a detailed tooltip, click opens the full widget.
+- It must handle: centered/left-aligned taskbar, multiple monitors, DPI changes, Explorer restarts (catch the `TaskbarCreated` message to reattach), auto-hiding taskbar.
+- Risk: this relies on Explorer's internal window structure and may break after a Windows update. A fallback is therefore needed: if attaching fails, switch to a floating always-on-top window placed right above the taskbar.
 
-**2. Widget trong Widgets Board** (Win+W), là cách chính thức:
+**2. Widget in the Widgets Board** (Win+W), the official way:
 
-- Hiện thực `IWidgetProvider` (Windows App SDK) bằng C++/WinRT, giao diện viết bằng Adaptive Cards template (JSON). Hỗ trợ 3 kích thước: small (1 provider), medium (2–3 provider), large (kèm lịch prime).
-- Cần package identity. Dùng **sparse package** (MSIX trỏ tới exe sẵn có) để exe vẫn chạy kiểu unpacked và giữ nhỏ gọn.
-- Widgets Board tự quyết định khi nào làm mới, nên đồng hồ đếm ngược trên widget chỉ chính xác tới vài phút.
+- Implement `IWidgetProvider` (Windows App SDK) in C++/WinRT, with the UI written as an Adaptive Cards template (JSON). Supports 3 sizes: small (1 provider), medium (2–3 providers), large (with the prime schedule).
+- Requires package identity. Use a **sparse package** (MSIX pointing at the existing exe) so the exe still runs unpackaged and stays small.
+- The Widgets Board decides on its own when to refresh, so the countdown on the widget is only accurate to within a few minutes.
 
-## Bố cục widget (kích thước mặc định 320×auto)
+## Widget layout (default size 320×auto)
 
 ```
 ┌──────────────────────────────────────┐
-│ ● Claude Code   Max 5x          ⟳ 1m │   ● xanh = CLI đang chạy
-│ 5h     ███████████░░░░░░  68%   1:42 │   đếm ngược tới reset
-│ Tuần   ████░░░░░░░░░░░░░  24%  T5 09h│
-│ ⏰ prime tiếp: 06:00 mai             │
+│ ● Claude Code   Max 5x          ⟳ 1m │   ● green = CLI running
+│ 5h     ███████████░░░░░░  68%   1:42 │   countdown to reset
+│ Week   ████░░░░░░░░░░░░░  24% Thu 09h│
+│ ⏰ next prime: 06:00 tomorrow        │
 ├──────────────────────────────────────┤
 │ ○ Codex         Plus           ⟳ 12m │
 │ 5h     ██░░░░░░░░░░░░░░░  12%   3:05 │
-│ Tuần   ██████░░░░░░░░░░░  35%  CN 14h│
+│ Week   ██████░░░░░░░░░░░  35% Sun 14h│
 ├──────────────────────────────────────┤
-│ ○ Gemini        ~ước tính            │
-│ Ngày   ███░░░░░░░░░░░░░░  ~18%  07:00│
+│ ○ Gemini        ~estimated           │
+│ Day    ███░░░░░░░░░░░░░░  ~18%  07:00│
 └──────────────────────────────────────┘
 ```
 
-- Màu thanh: < 70% màu trung tính, 70–90% vàng, > 90% đỏ.
-- Số liệu `Estimated` có dấu `~` và chữ nghiêng. Số liệu `Unknown` hiện `—` kèm tooltip giải thích lý do.
-- Chế độ thu gọn: mỗi provider chỉ còn một dòng (window đang gần giới hạn nhất).
-- Click provider: mở chi tiết (lịch prime trong ngày, timeline các window, lỗi gần nhất).
+- Bar colors: < 70% neutral, 70–90% yellow, > 90% red.
+- `Estimated` figures get a `~` prefix and italics. `Unknown` figures show `—` with a tooltip explaining why.
+- Compact mode: each provider is reduced to one line (the window closest to its limit).
+- Clicking a provider: opens details (today's prime schedule, window timeline, latest error).
 
-## Thông báo
+## Notifications
 
-- Window đạt 80% và 95% (mỗi ngưỡng một lần cho mỗi window).
-- Window vừa reset ("Claude: quota 5h đã reset").
-- Prime thất bại hoặc bị lệch kế hoạch.
+- A window reaches 80% and 95% (once per threshold per window).
+- A window has just reset ("Claude: 5h quota has reset").
+- A prime failed or drifted off plan.
 
-## Nguyên tắc render (Windows)
+## Rendering principles (Windows)
 
-- Direct2D + DirectWrite, chỉ vẽ lại khi snapshot đổi hoặc khi đồng hồ đếm ngược đổi phút. Không dùng timer 60fps.
-- Theo theme sáng/tối của hệ thống và DPI theo từng màn hình (Per-Monitor V2).
-- Lưu vị trí, kích thước, chế độ ghim vào config.
+- Direct2D + DirectWrite, redraw only when the snapshot changes or when the countdown changes minute. No 60fps timer.
+- Follow the system light/dark theme and per-monitor DPI (Per-Monitor V2).
+- Save position, size and pin mode in the config.
 
-## Ghi chú hiện thực (M2)
+## Implementation notes (M2)
 
-- Widget desktop dùng `ID2D1HwndRenderTarget` loại **software**: widget chỉ vẽ lại mỗi phút nên CPU không đáng kể, và tránh nạp driver GPU (đo trên máy Intel: render phần cứng làm working set tăng ~70 MB do DLL driver). Private working set đo được ~7 MB.
-- Toàn bộ widget là vùng kéo (`HTCAPTION`); chuột phải mở menu. Vị trí lưu vào `config.json` khi thả chuột. Vị trí mặc định neo góc dưới phải vùng làm việc.
-- Thông báo dùng balloon của `Shell_NotifyIcon` (`NIF_INFO`, Windows 10/11 hiển thị thành toast). Chưa dùng WinRT `ToastNotificationManager` vì cần AppUserModelID + shortcut/package identity; sẽ chuyển khi có sparse package (M2.5).
-- Quy tắc thông báo nằm ở `core/usage/alerts` (có unit test): lần đầu thấy một window thì không báo; vượt nhiều ngưỡng cùng lúc chỉ báo ngưỡng cao nhất; `resets_at` lệch dưới 2 phút không coi là reset.
-- **Taskbar mini meter trên Windows 11** (đã kiểm chứng 2026-11-28): cửa sổ **con** của `Shell_TrayWnd` không hiện được, vì lớp XAML (DirectComposition) của taskbar vẽ đè lên mọi cửa sổ con. Vì vậy meter là **popup layered do `Shell_TrayWnd` sở hữu** (owner): owned window luôn nằm trên owner, tự bị hủy khi Explorer tắt; vẽ bằng `UpdateLayeredWindow` (alpha theo pixel).
-- Rect của `ReBarWindow32`/`MSTaskSwWClass` **không phản ánh vùng nút ứng dụng** trên Windows 11. Meter đo vị trí thật của các nút (Widgets, Start, Search, ứng dụng) qua **UI Automation**, rồi chọn khoảng trống (`core/util/slot`): ưu tiên khe sát khay hệ thống, không đủ thì khe khác đủ rộng (ví dụ bên trái, sau nút Widgets). Không còn chỗ thì ẩn meter và hiện tray icon.
-- Đo lại khi có cửa sổ top-level hiện/ẩn/hủy (`SetWinEventHook`, debounce 1s) và mỗi phút. Taskbar tự ẩn: meter ẩn, tray icon hiện.
-- Settings: hiện là menu chuột phải (Hiện widget, Luôn nằm trên, Thu gọn, Khởi động cùng Windows, Mở thư mục cấu hình). Cửa sổ Settings đầy đủ làm cùng UI lịch ở M3.
+- The desktop widget uses a **software** `ID2D1HwndRenderTarget`: the widget only redraws once a minute so CPU cost is negligible, and it avoids loading the GPU driver (measured on an Intel machine: hardware rendering grew the working set by ~70 MB due to driver DLLs). Measured private working set is ~7 MB.
+- The whole widget is a drag area (`HTCAPTION`); right-click opens the menu. The position is saved to `config.json` on mouse release. The default position anchors to the bottom-right corner of the work area.
+- Notifications use the `Shell_NotifyIcon` balloon (`NIF_INFO`, which Windows 10/11 shows as a toast). WinRT `ToastNotificationManager` is not used yet because it needs an AppUserModelID + shortcut/package identity; we will switch once the sparse package exists (M2.5).
+- Notification rules live in `core/usage/alerts` (unit-tested): no alert the first time a window is seen; crossing several thresholds at once alerts only the highest one; a `resets_at` shift of under 2 minutes is not treated as a reset.
+- **Taskbar mini meter on Windows 11** (verified 2026-11-28): a **child** window of `Shell_TrayWnd` cannot be shown, because the taskbar's XAML (DirectComposition) layer draws over every child window. The meter is therefore a **layered popup owned by `Shell_TrayWnd`** (owner): an owned window always stays above its owner and is destroyed automatically when Explorer exits; it is drawn with `UpdateLayeredWindow` (per-pixel alpha).
+- The rects of `ReBarWindow32`/`MSTaskSwWClass` **do not reflect the app-button area** on Windows 11. The meter measures the actual positions of the buttons (Widgets, Start, Search, apps) via **UI Automation**, then picks a free slot (`core/util/slot`): it prefers the gap next to the system tray, otherwise another gap that is wide enough (e.g. on the left, after the Widgets button). If no room is left, the meter hides and the tray icon shows.
+- Re-measure when a top-level window is shown/hidden/destroyed (`SetWinEventHook`, 1s debounce) and every minute. Auto-hiding taskbar: the meter hides, the tray icon shows.
+- Settings: currently a right-click menu (Show widget, Always on top, Compact, Start with Windows, Open config folder). The full Settings window comes with the schedule UI in M3.

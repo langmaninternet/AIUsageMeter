@@ -1,20 +1,20 @@
 # 07. Roadmap
 
-| Milestone | Nội dung | Tiêu chí hoàn thành |
-|-----------|----------|---------------------|
-| **M0: Thiết kế** | Bộ docs này; kiểm chứng định dạng dữ liệu của Claude Code và Codex trên máy thật | Bảng "Đã kiểm chứng" trong [03-providers.md](03-providers.md) có ít nhất 2 dòng; xong ADR 0001–0002 |
-| **M1: Core + CLI** ✅ | CMake/vcpkg, `Win/src/core/` với provider Claude và Codex, `aum --status --json` | Unit test parse fixture pass; chạy `--status` trên máy thật ra số liệu đúng |
-| **M2: Widget Windows** 🚧 (đã có widget desktop, tray động, toast ngưỡng, taskbar mini meter; còn kiểm chứng 24h và khởi động lại Explorer) | Taskbar mini meter, widget desktop Direct2D, tray, `DisplayManager` (chế độ hiển thị linh động), poll thích ứng, toast ngưỡng | Exe < 2 MB, RAM idle < 20 MB, chạy ổn 24h; mini meter vẫn hiện sau khi khởi động lại Explorer; tắt mọi widget thì tray icon tự hiện |
-| **M2.5: Widgets Board** | `WidgetProvider` (Adaptive Cards, 3 kích thước), sparse MSIX | Widget xuất hiện trong bảng Win+W và tự cập nhật |
-| **M3: Scheduler Windows** | Planner, reconcile với Task Scheduler, `--prime`, calibration, UI cài đặt lịch | 5 ngày làm việc liên tiếp có giờ reset lệch ≤ 5 phút so với kế hoạch |
-| **M4: macOS** | Menu bar + WidgetKit + LaunchAgent | Tương đương M2 + M3 trên Mac |
-| **M5: Provider mở rộng** | Gemini CLI, Copilot CLI (dạng `Estimated`) | — |
-| **Sau này** | iOS, Android | Tính sau |
+| Milestone | Contents | Done when |
+|-----------|----------|-----------|
+| **M0: Design** | This doc set; verify Claude Code and Codex data formats on a real machine | The "Verified" table in [03-providers.md](03-providers.md) has at least 2 rows; ADR 0001–0002 done |
+| **M1: Core + CLI** ✅ | CMake/vcpkg, `Win/src/core/` with the Claude and Codex providers, `aum --status --json` | Fixture parse unit tests pass; running `--status` on a real machine gives correct figures |
+| **M2: Windows widget** 🚧 (desktop widget, dynamic tray, threshold toasts and taskbar mini meter done; 24h run and Explorer restart still to verify) | Taskbar mini meter, Direct2D desktop widget, tray, `DisplayManager` (flexible display modes), adaptive polling, threshold toasts | Exe < 2 MB, idle RAM < 20 MB, stable for 24h; mini meter still shows after an Explorer restart; turning off every widget makes the tray icon appear automatically |
+| **M2.5: Widgets Board** | `WidgetProvider` (Adaptive Cards, 3 sizes), sparse MSIX | The widget appears in the Win+W board and updates itself |
+| **M3: Windows scheduler** | Planner, reconcile with Task Scheduler, `--prime`, calibration, schedule settings UI | 5 consecutive workdays with reset times within ≤ 5 minutes of the plan |
+| **M4: macOS** | Menu bar + WidgetKit + LaunchAgent | Equivalent to M2 + M3 on Mac |
+| **M5: More providers** | Gemini CLI, Copilot CLI (as `Estimated`) | — |
+| **Later** | iOS, Android | Later |
 
-## Việc cần làm ngay (M0)
+## Immediate tasks (M0)
 
-- [ ] Chốt tên sản phẩm ([01-overview.md](01-overview.md#tên-sản-phẩm))
-- [x] Kiểm chứng response của Claude OAuth usage endpoint và cấu trúc JSONL
-- [x] Kiểm chứng event `token_count` / `rate_limits` của Codex
-- [ ] Kiểm chứng window 5h có làm tròn giờ bắt đầu hay không (Codex: không thấy làm tròn; Claude: nghi làm tròn 10 phút, mới 1 mẫu, để calibration ở M3 xác nhận)
-- [x] Chọn thư viện JSON: tự viết, không dependency ([ADR 0002](adr/0002-json-test-cpp-standard.md))
+- [ ] Decide the product name ([01-overview.md](01-overview.md#product-name))
+- [x] Verify the Claude OAuth usage endpoint response and the JSONL structure
+- [x] Verify Codex `token_count` / `rate_limits` events
+- [ ] Verify whether the 5h window start time is rounded (Codex: no rounding observed; Claude: suspected 10-minute rounding, only 1 sample so far, to be confirmed by calibration in M3)
+- [x] Choose a JSON library: hand-written, no dependency ([ADR 0002](adr/0002-json-test-cpp-standard.md))

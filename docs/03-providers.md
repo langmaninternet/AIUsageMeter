@@ -1,91 +1,91 @@
 # 03. Providers
 
-Mỗi AI CLI là một `IProvider`. Bảng dưới tóm tắt các nguồn dữ liệu đã biết. **Đây đều là định dạng/endpoint không chính thức, phải kiểm chứng lại trên máy thật trước khi code** và ghi phiên bản CLI vào mục "Đã kiểm chứng".
+Each AI CLI is an `IProvider`. The table below summarizes the known data sources. **These are all unofficial formats/endpoints and must be re-verified on a real machine before coding**, with the CLI version recorded in the "Verified" section.
 
-## Tổng hợp
+## Summary
 
-| Provider | Window giới hạn | Nguồn số liệu chính thức | Nguồn dự phòng | Prime được? |
-|----------|-----------------|--------------------------|----------------|-------------|
-| Claude Code | 5h (tính từ tin nhắn đầu), tuần, tuần theo model | OAuth usage endpoint ✅ | Cache `~/.claude.json` ✅, rồi tự tính từ `~/.claude/projects/**/*.jsonl` | ✅ `claude -p` |
-| Codex CLI | 5h (primary), tuần (secondary) | Endpoint `wham/usage` ✅ | Sự kiện `rate_limits` trong session JSONL ✅ | ✅ `codex exec` |
-| Gemini CLI | Theo ngày (reset giờ cố định) | ⚠️ cần xác minh | Đếm request trong log/telemetry local | ❌ không có lợi |
-| GitHub Copilot CLI | Theo tháng (premium requests) | ⚠️ cần xác minh (API GitHub) | — | ❌ không có lợi |
+| Provider | Limit windows | Official data source | Fallback source | Primable? |
+|----------|---------------|----------------------|-----------------|-----------|
+| Claude Code | 5h (from the first message), weekly, weekly per model | OAuth usage endpoint ✅ | `~/.claude.json` cache ✅, then self-computed from `~/.claude/projects/**/*.jsonl` | ✅ `claude -p` |
+| Codex CLI | 5h (primary), weekly (secondary) | `wham/usage` endpoint ✅ | `rate_limits` events in session JSONL ✅ | ✅ `codex exec` |
+| Gemini CLI | Daily (resets at a fixed time) | ⚠️ needs verification | Count requests in local logs/telemetry | ❌ no benefit |
+| GitHub Copilot CLI | Monthly (premium requests) | ⚠️ needs verification (GitHub API) | — | ❌ no benefit |
 
-"Prime không có lợi" nghĩa là reset rơi vào giờ cố định theo lịch, việc gửi `hi` sớm không dời được giờ reset.
+"Priming has no benefit" means the reset lands at a fixed scheduled time; sending `hi` early cannot move the reset time.
 
 ## Claude Code
 
-**Phát hiện cài đặt:** có thư mục `~/.claude/` hoặc `claude` nằm trong PATH.
+**Install detection:** the `~/.claude/` folder exists or `claude` is on the PATH.
 
-**Credential (chỉ đọc):**
-- Windows/Linux: `~/.claude/.credentials.json`, object `claudeAiOauth` gồm `accessToken`, `refreshToken`, `expiresAt` (**epoch mili giây**), `refreshTokenExpiresAt`, `scopes[]`, `subscriptionType` (ví dụ `pro`, `max`, `team`), `rateLimitTier`, `accountUuid`, `organizationUuid`. ✅ đã kiểm chứng (Win).
-- macOS: Keychain, service `Claude Code-credentials`. ⚠️ cần xác minh tên service.
-- Token hết hạn: **không tự refresh** (tránh ghi đè credential của CLI). Hiện trạng thái "Mở Claude Code để làm mới đăng nhập". Có thể xem xét lại sau.
+**Credentials (read-only):**
+- Windows/Linux: `~/.claude/.credentials.json`, object `claudeAiOauth` containing `accessToken`, `refreshToken`, `expiresAt` (**epoch milliseconds**), `refreshTokenExpiresAt`, `scopes[]`, `subscriptionType` (e.g. `pro`, `max`, `team`), `rateLimitTier`, `accountUuid`, `organizationUuid`. ✅ verified (Win).
+- macOS: Keychain, service `Claude Code-credentials`. ⚠️ needs verification of the service name.
+- Expired token: **no automatic refresh** (to avoid overwriting the CLI's credentials). Show the state "Open Claude Code to refresh the login". May be revisited later.
 
-**Nguồn chính: OAuth usage endpoint** ✅ đã kiểm chứng
-- `GET https://api.anthropic.com/api/oauth/usage`, header `Authorization: Bearer <token>`, `anthropic-beta: oauth-2025-04-20`. Trả HTTP 200 + JSON.
-- Các trường dùng được: `five_hour`, `seven_day`, `seven_day_opus`, `seven_day_sonnet` (có thể `null`), mỗi trường là object `{ "utilization": 50.0, "resets_at": "2026-11-28T07:50:00.668350+00:00", … }`. `utilization` là % (0..100), `resets_at` là ISO 8601 có phần lẻ giây (micro giây) và offset.
-- Response còn nhiều trường khác (`extra_usage`, `limits[]`, `spend`, nhiều trường mã nội bộ luôn `null`). Parser **chỉ đọc 4 trường trên, bỏ qua mọi trường lạ**, trường `null` coi như window không áp dụng.
-- `limits[]` (`kind`: `session`/`weekly_all`, `percent`, `resets_at`, `is_active`) là bản trùng lặp dạng mảng; chưa dùng.
-- **Nhịp gọi** (học từ JProject): 5 phút/lần sau khi thành công hoặc khi không có token; lỗi (mạng, 401, 429, 5xx) thì chờ 5, 10, 20, 40, rồi 60 phút. Bấm "Refresh" được gọi ngay nhưng tối đa 1 lần/phút. Đã thấy HTTP 429 khi gọi 1 lần/phút (Claude Code và app khác cũng gọi endpoint này).
-- Chỉ dùng token còn hạn > 60 giây.
-- Thư mục dữ liệu: `$CLAUDE_CONFIG_DIR` nếu có, ngược lại `~/.claude` (credential, `projects/`); file `.claude.json` nằm ở `$CLAUDE_CONFIG_DIR/.claude.json` hoặc `~/.claude.json`.
+**Primary source: OAuth usage endpoint** ✅ verified
+- `GET https://api.anthropic.com/api/oauth/usage`, header `Authorization: Bearer <token>`, `anthropic-beta: oauth-2025-04-20`. Returns HTTP 200 + JSON.
+- Usable fields: `five_hour`, `seven_day`, `seven_day_opus`, `seven_day_sonnet` (may be `null`), each an object `{ "utilization": 50.0, "resets_at": "2026-11-28T07:50:00.668350+00:00", … }`. `utilization` is a % (0..100), `resets_at` is ISO 8601 with fractional seconds (microseconds) and an offset.
+- The response has many other fields (`extra_usage`, `limits[]`, `spend`, many internal code-named fields that are always `null`). The parser **reads only the 4 fields above and ignores every unknown field**; a `null` field means the window does not apply.
+- `limits[]` (`kind`: `session`/`weekly_all`, `percent`, `resets_at`, `is_active`) is a duplicate in array form; not used yet.
+- **Call cadence** (learned from JProject): every 5 minutes after a success or when there is no token; on errors (network, 401, 429, 5xx) wait 5, 10, 20, 40, then 60 minutes. Pressing "Refresh" calls immediately but at most once per minute. HTTP 429 has been seen when calling once per minute (Claude Code and other apps also call this endpoint).
+- Only use a token with > 60 seconds of validity left.
+- Data folder: `$CLAUDE_CONFIG_DIR` if set, otherwise `~/.claude` (credentials, `projects/`); the `.claude.json` file is at `$CLAUDE_CONFIG_DIR/.claude.json` or `~/.claude.json`.
 
-**Nguồn dự phòng 1: cache `~/.claude.json`** ✅ đã kiểm chứng (cách JProject dùng)
-- Claude Code tự ghi `cachedUsageUtilization = { "fetchedAtMs": …, "utilization": { "five_hour": {…}, "seven_day": {…} } }` (cùng dạng response của endpoint) mỗi khi nó đọc usage. Không cần mạng; độ tươi theo `fetchedAtMs`.
-- `oauthAccount` cho tên gói chính xác hơn `subscriptionType`: `organizationType` (`claude_team`) + `seatTier` (`team_standard`) → "Team Standard"; `userRateLimitTier` kết thúc bằng `5x`/`20x` → "Max 5x"/"Max 20x". Không đọc/hiển thị email, tên.
-- App lấy nguồn **mới hơn** giữa câu trả lời live và cache. Window có `resets_at` đã qua coi như đã reset.
+**Fallback source 1: `~/.claude.json` cache** ✅ verified (as used by JProject)
+- Claude Code itself writes `cachedUsageUtilization = { "fetchedAtMs": …, "utilization": { "five_hour": {…}, "seven_day": {…} } }` (same shape as the endpoint response) whenever it reads usage. No network needed; freshness is given by `fetchedAtMs`.
+- `oauthAccount` gives a more accurate plan name than `subscriptionType`: `organizationType` (`claude_team`) + `seatTier` (`team_standard`) → "Team Standard"; `userRateLimitTier` ending in `5x`/`20x` → "Max 5x"/"Max 20x". Email and name are never read/displayed.
+- The app uses the **newer** of the live answer and the cache. A window whose `resets_at` has passed is treated as reset.
 
-**Nguồn dự phòng 2: JSONL local** (không cần mạng, độ tin cậy `Estimated`)
-- `~/.claude/projects/<project-slug>/<session-id>.jsonl` (và `…/<session-id>/subagents/*.jsonl`): mỗi dòng là một event; dòng có `"type":"assistant"` có `timestamp` (ISO 8601, UTC, mili giây), `message.id`, `message.model` và `message.usage` (`input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`). ✅
-- **Một message được ghi thành nhiều dòng** (mỗi content block một dòng, cùng `message.id`, cùng `usage`). Khi cộng token phải **dedup theo `message.id`**.
-- JSONL chỉ thấy hoạt động **trên máy này**; quota 5h còn bị tiêu bởi claude.ai web/app và máy khác, nên số tự tính luôn chỉ là ước tính.
-- Tái dựng window 5h: sắp xếp event theo thời gian; window mới bắt đầu ở event đầu tiên sau khi window trước hết hạn. ⚠️ Cần xác minh giờ bắt đầu có bị làm tròn xuống đầu giờ hay không.
-- Không suy ra được % chính xác vì không biết hạn mức tuyệt đối của gói. Chỉ hiển thị token đã dùng và giờ reset ước tính.
-- Đọc tăng dần: lưu offset của từng file, chỉ đọc phần mới thêm.
+**Fallback source 2: local JSONL** (no network needed, confidence `Estimated`)
+- `~/.claude/projects/<project-slug>/<session-id>.jsonl` (and `…/<session-id>/subagents/*.jsonl`): each line is an event; lines with `"type":"assistant"` have `timestamp` (ISO 8601, UTC, milliseconds), `message.id`, `message.model` and `message.usage` (`input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`). ✅
+- **One message is written as several lines** (one line per content block, same `message.id`, same `usage`). When summing tokens you must **dedup by `message.id`**.
+- JSONL only sees activity **on this machine**; the 5h quota is also consumed by the claude.ai web/app and other machines, so self-computed figures are always only estimates.
+- Reconstructing the 5h window: sort events by time; a new window starts at the first event after the previous window expires. ⚠️ Needs verification whether the start time is rounded down to the hour.
+- An exact % cannot be derived because the plan's absolute limit is unknown. Only tokens used and the estimated reset time are shown.
+- Incremental reading: store each file's offset and read only newly appended data.
 
-**Prime:** `claude -p "hi" --model haiku` (model rẻ nhất), timeout 60s. Sau khi xong, gọi lại usage endpoint để ghi nhận `resets_at` thực tế (xem phần calibration trong [04-scheduler.md](04-scheduler.md)).
+**Prime:** `claude -p "hi" --model haiku` (cheapest model), 60s timeout. Afterwards, call the usage endpoint again to record the actual `resets_at` (see the calibration section in [04-scheduler.md](04-scheduler.md)).
 
-**Process:** `claude.exe` (bản native) hoặc `node` có command line chứa `@anthropic-ai/claude-code`.
+**Process:** `claude.exe` (native build) or `node` with a command line containing `@anthropic-ai/claude-code`.
 
 ## Codex CLI
 
-**Phát hiện cài đặt:** có thư mục `~/.codex/` (hoặc `$CODEX_HOME`).
+**Install detection:** the `~/.codex/` folder (or `$CODEX_HOME`) exists.
 
-**Nguồn chính: endpoint live** ✅ đã kiểm chứng (cách JProject dùng, cũng là nguồn của `/status` trong Codex)
-- `GET https://chatgpt.com/backend-api/wham/usage`, header `Authorization: Bearer <tokens.access_token>` và `ChatGPT-Account-Id: <tokens.account_id>` từ `~/.codex/auth.json` (chỉ đọc). Chỉ khi `auth_mode` là ChatGPT và JWT còn hạn > 60 giây (đọc claim `exp`, không xác minh chữ ký). Không bao giờ tự refresh token.
-- Response: `{ "plan_type": "plus", "rate_limit": { "primary_window": { "used_percent": 100, "limit_window_seconds": 18000, "reset_after_seconds": 924, "reset_at": 1795854778 }, "secondary_window": {…} }, "credits": {…}, … }`. `reset_at` là epoch giây.
-- Nhịp gọi giống Claude (5 phút, back-off). App lấy nguồn mới hơn giữa endpoint và session JSONL.
+**Primary source: live endpoint** ✅ verified (as used by JProject; also the source of `/status` in Codex)
+- `GET https://chatgpt.com/backend-api/wham/usage`, headers `Authorization: Bearer <tokens.access_token>` and `ChatGPT-Account-Id: <tokens.account_id>` from `~/.codex/auth.json` (read-only). Only when `auth_mode` is ChatGPT and the JWT has > 60 seconds of validity left (read the `exp` claim, without verifying the signature). Never refresh the token automatically.
+- Response: `{ "plan_type": "plus", "rate_limit": { "primary_window": { "used_percent": 100, "limit_window_seconds": 18000, "reset_after_seconds": 924, "reset_at": 1795854778 }, "secondary_window": {…} }, "credits": {…}, … }`. `reset_at` is epoch seconds.
+- Same call cadence as Claude (5 minutes, back-off). The app uses the newer of the endpoint and session JSONL.
 
-**Nguồn dự phòng: session JSONL** ✅ đã kiểm chứng
-- `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`. Dòng `{"timestamp": "...Z", "type": "event_msg", "payload": {"type": "token_count", "info": {...}, "rate_limits": {...}}}`.
-- `rate_limits` = `{ "limit_id": "codex", "primary": {...}, "secondary": {...}, "plan_type": "plus", "credits": {...}, … }`. `primary`/`secondary` = `{ "used_percent": 64.0, "window_minutes": 300, "resets_at": 1795854778 }` với `resets_at` là **epoch giây** (bản cũ hơn có thể dùng `resets_in_seconds`, parser hỗ trợ cả hai: `resetsAt = timestamp_event + resets_in_seconds`).
-- **Có event `limit_id` khác `"codex"`** (ví dụ `"premium"`) với `primary`/`secondary` = `null`. Chỉ nhận event có `limit_id == "codex"` (hoặc thiếu `limit_id`) và `primary` khác `null`.
-- Phân loại window theo `window_minutes` (300 → 5h, 10080 → tuần), không theo tên `primary`/`secondary`.
-- Lấy event hợp lệ có `timestamp` mới nhất trong các file session gần đây (theo mtime). Không cần đọc toàn bộ lịch sử.
-- Số liệu chỉ mới bằng lần cuối Codex chạy. UI hiện "cập nhật X phút trước". Nếu `resetsAt` đã qua thì coi window đã reset (0%).
+**Fallback source: session JSONL** ✅ verified
+- `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`. Line `{"timestamp": "...Z", "type": "event_msg", "payload": {"type": "token_count", "info": {...}, "rate_limits": {...}}}`.
+- `rate_limits` = `{ "limit_id": "codex", "primary": {...}, "secondary": {...}, "plan_type": "plus", "credits": {...}, … }`. `primary`/`secondary` = `{ "used_percent": 64.0, "window_minutes": 300, "resets_at": 1795854778 }` where `resets_at` is **epoch seconds** (older versions may use `resets_in_seconds`; the parser supports both: `resetsAt = timestamp_event + resets_in_seconds`).
+- **There are events with a `limit_id` other than `"codex"`** (e.g. `"premium"`) with `primary`/`secondary` = `null`. Only accept events with `limit_id == "codex"` (or no `limit_id`) and a non-`null` `primary`.
+- Classify windows by `window_minutes` (300 → 5h, 10080 → weekly), not by the `primary`/`secondary` names.
+- Take the valid event with the newest `timestamp` across recent session files (by mtime). No need to read the whole history.
+- The figures are only as fresh as the last Codex run. The UI shows "updated X minutes ago". If `resetsAt` has passed, the window is treated as reset (0%).
 
-**Prime:** `codex exec "hi"` với model/reasoning effort thấp nhất. ⚠️ Cần xác minh cờ chọn model.
+**Prime:** `codex exec "hi"` with the lowest model/reasoning effort. ⚠️ Needs verification of the model-selection flag.
 
-**Process:** `codex.exe` hoặc `node` có command line chứa `@openai/codex`.
+**Process:** `codex.exe` or `node` with a command line containing `@openai/codex`.
 
-## Gemini CLI ⚠️ cần nghiên cứu
+## Gemini CLI ⚠️ needs research
 
-- Dữ liệu ở `~/.gemini/`. Quota gói miễn phí/Code Assist tính theo request/ngày (và theo phút), reset theo giờ cố định.
-- Hướng làm: đếm request từ log local hoặc OpenTelemetry local (nếu người dùng bật). Hiển thị dạng `Estimated`.
-- Không hỗ trợ prime.
+- Data lives in `~/.gemini/`. The free tier/Code Assist quota counts requests per day (and per minute) and resets at a fixed time.
+- Approach: count requests from local logs or local OpenTelemetry (if the user enables it). Display as `Estimated`.
+- Prime is not supported.
 
-## Thêm provider mới
+## Adding a new provider
 
-1. Tạo `Win/src/core/providers/<name>/`, hiện thực `IProvider`.
-2. Khai báo `capabilities()` (có số chính thức? prime được không? loại window gì?).
-3. Thêm fixture giả vào `Win/tests/fixtures/<name>/` và viết test parse.
-4. Cập nhật bảng tổng hợp ở trên và mục "Đã kiểm chứng".
+1. Create `Win/src/core/providers/<name>/` and implement `IProvider`.
+2. Declare `capabilities()` (official figures? primable? which window kinds?).
+3. Add fake fixtures to `Win/tests/fixtures/<name>/` and write parse tests.
+4. Update the summary table above and the "Verified" section.
 
-## Đã kiểm chứng
+## Verified
 
-| Provider | Phiên bản CLI | Ngày | Ghi chú |
-|----------|---------------|------|---------|
-| Claude Code | 2.1.332 (Win, VS Code extension) | 2026-11-28 | Credential file, OAuth usage endpoint, JSONL assistant event. Giờ reset quan sát `07:50:00` chẵn: nghi làm tròn giờ bắt đầu window xuống 10 phút, **mới 1 mẫu**, để calibration xác nhận |
-| Codex CLI | 0.171.0-alpha.13.2 (Win) | 2026-11-28 | `token_count.rate_limits`; `resets_at` epoch giây, không thấy làm tròn (giá trị lệch ±1 giây giữa các event). Endpoint `wham/usage` trả HTTP 200 |
+| Provider | CLI version | Date | Notes |
+|----------|-------------|------|-------|
+| Claude Code | 2.1.332 (Win, VS Code extension) | 2026-11-28 | Credential file, OAuth usage endpoint, JSONL assistant events. Observed reset time exactly `07:50:00`: suspected rounding of the window start down to 10 minutes, **only 1 sample so far**, to be confirmed by calibration |
+| Codex CLI | 0.171.0-alpha.13.2 (Win) | 2026-11-28 | `token_count.rate_limits`; `resets_at` in epoch seconds, no rounding observed (values differ by ±1 second between events). The `wham/usage` endpoint returns HTTP 200 |
 | Claude Code | 2.1.332 (Win) | 2026-11-28 | `~/.claude.json`: `cachedUsageUtilization`, `oauthAccount` |

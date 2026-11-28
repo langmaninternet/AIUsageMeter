@@ -1,7 +1,7 @@
 #pragma once
 
 // Dynamically drawn tray icon: a % ring for the window closest to its limit, details in the tooltip.
-// Created/destroyed on demand via Shell_NotifyIcon (docs/05-ui-widget.md#windows-chế-độ-hiển-thị-linh-động).
+// Created/destroyed on demand via Shell_NotifyIcon (docs/05-ui-widget.md#windows-flexible-display-modes).
 
 #include "model/types.h"
 

@@ -1,6 +1,6 @@
 #pragma once
 
-// Display formatting (UI layer: conversion to local time happens here, docs AGENTS.md#nguyên-tắc-kỹ-thuật).
+// Display formatting (UI layer: conversion to local time happens here, docs AGENTS.md#technical-principles).
 
 #include "model/types.h"
 

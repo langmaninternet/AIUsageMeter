@@ -1,15 +1,15 @@
 # Win
 
-App Windows (Win32 + Direct2D, tray, Task Scheduler). Đang làm: M1 xong, tiếp theo M2 (widget).
+Windows app (Win32 + Direct2D, tray, Task Scheduler). In progress: M1 done, M2 (widget) next.
 
 ```
-src/core/       Logic C++ chuẩn, không phụ thuộc OS: model, providers, usage, config, util (json, time, file).
-                Không include <windows.h>, để Mac dùng lại được sau này.
-src/platform/   Hiện thực interface cho Windows: WinHTTP, process scanner (Toolhelp), credential file, known folders
+src/core/       Standard C++ logic, OS-independent: model, providers, usage, config, util (json, time, file).
+                Does not include <windows.h>, so Mac can reuse it later.
+src/platform/   Windows interface implementations: WinHTTP, process scanner (Toolhelp), credential file, known folders
 src/app/        main (wWinMain), --status, manifest/resource
-src/ui/         Widget desktop (Direct2D), tray icon động, menu, thông báo
-tests/          Unit test cho src/core, fixture giả trong tests/fixtures/
+src/ui/         Desktop widget (Direct2D), dynamic tray icon, menu, notifications
+tests/          Unit tests for src/core, fake fixtures in tests/fixtures/
 scripts/        build.ps1
 ```
 
-Build & test: xem [AGENTS.md](../AGENTS.md#build--test). Thiết kế: [docs/02-architecture.md](../docs/02-architecture.md), [docs/06-platforms.md](../docs/06-platforms.md)
+Build & test: see [AGENTS.md](../AGENTS.md#build--test). Design: [docs/02-architecture.md](../docs/02-architecture.md), [docs/06-platforms.md](../docs/06-platforms.md)
