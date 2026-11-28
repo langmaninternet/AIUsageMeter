@@ -5,6 +5,7 @@ add_library(aum_core STATIC
     util/json.cpp
     util/time.cpp
     util/file.cpp
+    util/slot.cpp
     providers/claude/claude_parse.cpp
     providers/claude/claude_provider.cpp
     providers/codex/codex_parse.cpp

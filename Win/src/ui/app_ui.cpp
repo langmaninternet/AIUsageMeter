@@ -2,6 +2,7 @@
 
 #include "config/config.h"
 #include "ui/format.h"
+#include "ui/taskbar_meter.h"
 #include "ui/tray_icon.h"
 #include "ui/widget_window.h"
 #include "usage/alerts.h"
@@ -29,6 +30,7 @@ constexpr UINT_PTR kMinuteTimer = 1;
 enum MenuId : UINT {
     IdRefresh = 100,
     IdShowWidget,
+    IdTaskbarMeter,
     IdTopmost,
     IdCompact,
     IdAutoStart,
@@ -149,6 +151,7 @@ private:
     UINT m_taskbarCreatedMsg = 0;
     WidgetWindow m_widget;
     TrayIcon m_tray;
+    TaskbarMeter m_meter;
     UsageSnapshot m_snap;
     bool m_hasSnapshot = false;
     AlertTracker m_alerts;
@@ -159,11 +162,17 @@ private:
         }
     }
 
-    // DisplayManager tối giản: taskbar mini meter chưa có, nên tray icon luôn hiện để luôn có chỗ
-    // nhìn thấy app trên taskbar (quy tắc bắt buộc trong docs/05-ui-widget.md).
-    bool taskbarMeterVisible() const { return false; }
+    // DisplayManager: luôn có ít nhất một chỗ nhìn thấy app trên taskbar (docs/05-ui-widget.md).
+    // Meter không gắn được, bị tắt, hoặc taskbar đang tự ẩn → hiện tray icon.
+    bool taskbarMeterVisible() const {
+        if (!m_cfg.display.taskbarMeter || !m_meter.shown()) {
+            return false;
+        }
+        APPBARDATA abd{sizeof abd};
+        return (SHAppBarMessage(ABM_GETSTATE, &abd) & ABS_AUTOHIDE) == 0;
+    }
 
-    void applyDisplay() {
+    void updateTray() {
         bool wantTray = m_cfg.display.trayIcon == TrayMode::Always || !taskbarMeterVisible();
         if (wantTray && !m_tray.added()) {
             m_tray.add(m_host, WM_APP_TRAY);
@@ -173,6 +182,20 @@ private:
         } else if (!wantTray && m_tray.added()) {
             m_tray.remove();
         }
+    }
+
+    void applyDisplay() {
+        if (m_cfg.display.taskbarMeter && !m_meter.attached()) {
+            if (m_meter.attach(m_instance, {.onClick = [this] { toggleWidget(); },
+                                            .onContextMenu = [this](POINT pt) { showMenu(pt); },
+                                            .onVisibilityChanged = [this] { updateTray(); }}) &&
+                m_hasSnapshot) {
+                m_meter.setSnapshot(m_snap);
+            }
+        } else if (!m_cfg.display.taskbarMeter && m_meter.attached()) {
+            m_meter.detach();
+        }
+        updateTray();
         m_widget.show(m_cfg.display.desktopWidget);
     }
 
@@ -180,6 +203,7 @@ private:
         m_snap = std::move(*snap);
         m_hasSnapshot = true;
         m_widget.setSnapshot(m_snap);
+        m_meter.setSnapshot(m_snap);
         m_tray.update(m_snap, nowSeconds());
         for (const auto& a : m_alerts.update(m_snap)) {
             std::wstring name = widen(displayName(a.provider));
@@ -200,6 +224,7 @@ private:
         item(IdRefresh, L"Làm mới");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         item(IdShowWidget, L"Hiện widget", m_cfg.display.desktopWidget);
+        item(IdTaskbarMeter, L"Hiện trên taskbar", m_cfg.display.taskbarMeter);
         item(IdTopmost, L"Luôn nằm trên", m_cfg.widget.alwaysOnTop);
         item(IdCompact, L"Thu gọn", m_cfg.widget.compact);
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -220,6 +245,11 @@ private:
         case IdRefresh: m_service.requestRefresh(); break;
         case IdShowWidget:
             m_cfg.display.desktopWidget = !m_cfg.display.desktopWidget;
+            applyDisplay();
+            save();
+            break;
+        case IdTaskbarMeter:
+            m_cfg.display.taskbarMeter = !m_cfg.display.taskbarMeter;
             applyDisplay();
             save();
             break;
@@ -274,8 +304,9 @@ private:
 
     LRESULT handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (msg == m_taskbarCreatedMsg && m_taskbarCreatedMsg != 0) {
-            // Explorer khởi động lại: tray icon cũ đã mất, thêm lại.
+            // Explorer khởi động lại: tray icon và meter cũ đã mất, gắn lại.
             m_tray.remove();
+            m_meter.detach();
             applyDisplay();
             return 0;
         }
@@ -301,6 +332,8 @@ private:
             if (wp == kMinuteTimer) {
                 KillTimer(hwnd, kMinuteTimer);
                 m_widget.invalidate();
+                m_meter.refresh();
+                applyDisplay(); // gắn lại meter nếu bị mất, bật/tắt tray tương ứng
                 if (m_hasSnapshot) {
                     m_tray.update(m_snap, nowSeconds());
                 }
@@ -312,7 +345,14 @@ private:
                 m_service.requestRefresh(); // vừa thức dậy sau sleep
             }
             return TRUE;
+        case WM_DISPLAYCHANGE:
+        case WM_DPICHANGED:
+            m_meter.refresh();
+            applyDisplay();
+            return 0;
         case WM_SETTINGCHANGE:
+            m_meter.refresh(); // theme taskbar, taskbar tự ẩn…
+            applyDisplay();
             if (m_hasSnapshot) {
                 m_tray.update(m_snap, nowSeconds()); // theme taskbar có thể vừa đổi
             }

@@ -15,6 +15,7 @@ add_executable(aum WIN32
     ui/graphics.cpp
     ui/widget_window.cpp
     ui/tray_icon.cpp
+    ui/taskbar_meter.cpp
     app/aum.rc
 )
 target_link_libraries(aum PRIVATE aum_platform d2d1 dwrite windowscodecs dwmapi)

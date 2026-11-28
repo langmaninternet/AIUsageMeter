@@ -1,0 +1,419 @@
+#include "ui/taskbar_meter.h"
+
+#include "ui/format.h"
+#include "ui/graphics.h"
+#include "util/slot.h"
+
+#include <UIAutomation.h>
+#include <shellapi.h>
+#include <windowsx.h>
+
+#include <algorithm>
+#include <chrono>
+#include <string>
+#include <vector>
+
+namespace aum::ui {
+
+namespace {
+
+constexpr wchar_t kClassName[] = L"AIUsageMeter.TaskbarMeter";
+constexpr float kPadX = 8;     // DIP
+constexpr float kDot = 7;      // đường kính chấm màu
+constexpr float kDotGap = 6;
+constexpr float kLineH = 16;
+constexpr float kMarginRight = 10; // khoảng cách tới vùng khay
+
+bool taskbarIsDark() {
+    DWORD value = 0;
+    DWORD size = sizeof value;
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                     L"SystemUsesLightTheme", RRF_RT_REG_DWORD, nullptr, &value, &size) != ERROR_SUCCESS) {
+        return true;
+    }
+    return value == 0;
+}
+
+wchar_t letterFor(ProviderId id) {
+    switch (id) {
+    case ProviderId::Claude: return L'C';
+    case ProviderId::Codex: return L'X';
+    }
+    return L'?';
+}
+
+struct Line {
+    std::wstring text;
+    std::optional<double> percent;
+    bool estimated = false;
+};
+
+std::vector<Line> buildLines(const UsageSnapshot& snap, SysSeconds now) {
+    std::vector<Line> lines;
+    for (const auto& p : snap.providers) {
+        if (!p.installed) {
+            continue;
+        }
+        Line l;
+        const UsageWindow* w = mostConstrained(p);
+        std::wstring s(1, letterFor(p.id));
+        if (w) {
+            s += L" " + widen(percentText(*w));
+            if (w->resetsAt && *w->resetsAt - now <= std::chrono::hours(24)) {
+                s += L" · " + widen(countdown(*w->resetsAt, now));
+            }
+            l.percent = w->usedPercent;
+            l.estimated = w->confidence == Confidence::Estimated;
+        } else {
+            s += L" —";
+        }
+        l.text = std::move(s);
+        lines.push_back(std::move(l));
+    }
+    // Ưu tiên provider gần giới hạn nhất khi chỉ đủ chỗ cho một dòng.
+    std::stable_sort(lines.begin(), lines.end(),
+                     [](const Line& a, const Line& b) { return a.percent.value_or(-1) > b.percent.value_or(-1); });
+    return lines;
+}
+
+constexpr UINT_PTR kRelayoutTimer = 1;
+constexpr UINT kRelayoutDelayMs = 1000; // chờ hiệu ứng thêm/bớt nút trên taskbar xong
+TaskbarMeter* g_meter = nullptr;        // cho WinEvent callback (chỉ có một meter)
+
+SysSeconds nowSeconds() {
+    return std::chrono::time_point_cast<std::chrono::seconds>(std::chrono::system_clock::now());
+}
+
+} // namespace
+
+TaskbarMeter::~TaskbarMeter() {
+    detach();
+}
+
+bool TaskbarMeter::attach(HINSTANCE instance, Callbacks cb) {
+    detach();
+    m_cb = std::move(cb);
+    m_taskbar = FindWindowW(L"Shell_TrayWnd", nullptr);
+    if (!m_taskbar) {
+        return false;
+    }
+    RECT tb{};
+    GetWindowRect(m_taskbar, &tb);
+    if (tb.right - tb.left < tb.bottom - tb.top) {
+        return false; // taskbar dọc (Windows 10): chưa hỗ trợ
+    }
+    if (!FindWindowExW(m_taskbar, nullptr, L"TrayNotifyWnd", nullptr)) {
+        return false; // cấu trúc Explorer đã đổi
+    }
+
+    WNDCLASSEXW wc{sizeof wc};
+    wc.lpfnWndProc = &TaskbarMeter::wndProc;
+    wc.hInstance = instance;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpszClassName = kClassName;
+    RegisterClassExW(&wc);
+
+    // Windows 11: lớp XAML (DirectComposition) của taskbar vẽ đè lên mọi cửa sổ CON của Shell_TrayWnd, nên
+    // dùng popup layered được taskbar SỞ HỮU (owner): owned window luôn nằm trên owner trong z-order và
+    // tự bị hủy khi Explorer tắt.
+    m_hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, kClassName,
+                             L"AIUsageMeter", WS_POPUP, 0, 0, 1, 1, m_taskbar, nullptr, instance, this);
+    if (!m_hwnd) {
+        m_taskbar = nullptr;
+        return false;
+    }
+    g_meter = this;
+    // Cửa sổ mở/đóng làm số nút trên taskbar đổi → tính lại chỗ trống (debounce bằng timer).
+    m_hook = SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, nullptr, &TaskbarMeter::winEventProc, 0, 0,
+                             WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    relayout();
+    return true;
+}
+
+void CALLBACK TaskbarMeter::winEventProc(HWINEVENTHOOK, DWORD, HWND hwnd, LONG idObject, LONG idChild, DWORD, DWORD) {
+    if (idObject != OBJID_WINDOW || idChild != CHILDID_SELF || !g_meter || !g_meter->m_hwnd) {
+        return;
+    }
+    if (hwnd && IsWindow(hwnd) && GetAncestor(hwnd, GA_ROOT) != hwnd) {
+        return; // chỉ quan tâm cửa sổ top-level
+    }
+    SetTimer(g_meter->m_hwnd, kRelayoutTimer, kRelayoutDelayMs, nullptr);
+}
+
+// Vị trí thật của các nút trên taskbar (Widgets, Start, Search, ứng dụng…) qua UI Automation.
+// Trên Windows 11, rect của ReBarWindow32/MSTaskSwWClass không phản ánh vùng nút do XAML vẽ.
+bool TaskbarMeter::queryOccupied(const RECT& taskbar) {
+    if (!m_uia && FAILED(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER,
+                                          IID_PPV_ARGS(m_uia.GetAddressOf())))) {
+        return false;
+    }
+    ComPtr<IUIAutomationElement> root;
+    if (FAILED(m_uia->ElementFromHandle(m_taskbar, root.GetAddressOf())) || !root) {
+        return false;
+    }
+    VARIANT vButton{}, vEdit{};
+    vButton.vt = vEdit.vt = VT_I4;
+    vButton.lVal = UIA_ButtonControlTypeId;
+    vEdit.lVal = UIA_EditControlTypeId;
+    ComPtr<IUIAutomationCondition> cButton, cEdit, cond;
+    m_uia->CreatePropertyCondition(UIA_ControlTypePropertyId, vButton, cButton.GetAddressOf());
+    m_uia->CreatePropertyCondition(UIA_ControlTypePropertyId, vEdit, cEdit.GetAddressOf());
+    if (!cButton || !cEdit || FAILED(m_uia->CreateOrCondition(cButton.Get(), cEdit.Get(), cond.GetAddressOf()))) {
+        return false;
+    }
+    ComPtr<IUIAutomationElementArray> found;
+    if (FAILED(root->FindAll(TreeScope_Descendants, cond.Get(), found.GetAddressOf())) || !found) {
+        return false;
+    }
+    int n = 0;
+    found->get_Length(&n);
+    const int tbWidth = taskbar.right - taskbar.left;
+    m_occupied.clear();
+    for (int i = 0; i < n; ++i) {
+        ComPtr<IUIAutomationElement> e;
+        RECT r{};
+        if (FAILED(found->GetElement(i, e.GetAddressOf())) || FAILED(e->get_CurrentBoundingRectangle(&r))) {
+            continue;
+        }
+        // Bỏ phần tử rỗng, nằm ngoài taskbar, hoặc phủ gần hết taskbar (khung chứa).
+        if (r.right <= r.left || r.bottom <= taskbar.top || r.top >= taskbar.bottom ||
+            r.right - r.left > tbWidth / 2) {
+            continue;
+        }
+        m_occupied.push_back({r.left, r.right});
+    }
+    return true;
+}
+
+void TaskbarMeter::relayout() {
+    if (m_hwnd) {
+        KillTimer(m_hwnd, kRelayoutTimer);
+    }
+    if (!attached()) {
+        return;
+    }
+    RECT tb{};
+    GetWindowRect(m_taskbar, &tb);
+    m_haveOccupied = queryOccupied(tb);
+    render();
+}
+
+void TaskbarMeter::detach() {
+    if (m_hook) {
+        UnhookWinEvent(m_hook);
+        m_hook = nullptr;
+    }
+    if (g_meter == this) {
+        g_meter = nullptr;
+    }
+    setShown(false);
+    if (m_hwnd && IsWindow(m_hwnd)) {
+        DestroyWindow(m_hwnd);
+    }
+    m_hwnd = nullptr;
+    m_taskbar = nullptr;
+}
+
+bool TaskbarMeter::attached() const {
+    return m_hwnd && IsWindow(m_hwnd) && m_taskbar && IsWindow(m_taskbar) && GetWindow(m_hwnd, GW_OWNER) == m_taskbar;
+}
+
+void TaskbarMeter::setSnapshot(const UsageSnapshot& snap) {
+    m_snap = snap;
+    m_hasSnapshot = true;
+    if (attached()) {
+        render(); // độ rộng chữ có thể đổi; dùng vị trí nút đã đo
+    }
+}
+
+void TaskbarMeter::refresh() {
+    relayout();
+}
+
+void TaskbarMeter::setShown(bool shown) {
+    if (m_shown == shown) {
+        return;
+    }
+    m_shown = shown;
+    if (m_cb.onVisibilityChanged) {
+        m_cb.onVisibilityChanged();
+    }
+}
+
+void TaskbarMeter::hide() {
+    if (m_hwnd) {
+        ShowWindow(m_hwnd, SW_HIDE);
+    }
+    setShown(false);
+}
+
+void TaskbarMeter::render() {
+    const UINT dpi = GetDpiForWindow(m_taskbar);
+    const float scale = static_cast<float>(dpi) / 96.0f;
+    // Taskbar tự ẩn: popup không trượt theo taskbar, nên ẩn đi (DisplayManager sẽ hiện tray icon).
+    APPBARDATA abd{sizeof abd};
+    if (SHAppBarMessage(ABM_GETSTATE, &abd) & ABS_AUTOHIDE) {
+        hide();
+        return;
+    }
+    RECT tb{}, tray{};
+    GetWindowRect(m_taskbar, &tb);
+    HWND trayWnd = FindWindowExW(m_taskbar, nullptr, L"TrayNotifyWnd", nullptr);
+    if (!trayWnd) {
+        hide();
+        return;
+    }
+    GetWindowRect(trayWnd, &tray); // tọa độ màn hình
+
+    const float heightDip = static_cast<float>(tb.bottom - tb.top) / scale;
+    const int maxLines = heightDip >= 2 * kLineH + 8 ? 2 : 1;
+    auto lines = m_hasSnapshot ? buildLines(m_snap, nowSeconds()) : std::vector<Line>{{L"…", std::nullopt, false}};
+    if (lines.empty()) {
+        lines.push_back({L"—", std::nullopt, false});
+    }
+    if (static_cast<int>(lines.size()) > maxLines) {
+        lines.resize(static_cast<std::size_t>(maxLines));
+    }
+
+    ComPtr<IDWriteTextFormat> fmt;
+    dwriteFactory()->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL,
+                                      DWRITE_FONT_STRETCH_NORMAL, 12.0f, L"vi-vn", fmt.GetAddressOf());
+    if (!fmt) {
+        return;
+    }
+    fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    float textW = 0;
+    for (const auto& l : lines) {
+        ComPtr<IDWriteTextLayout> layout;
+        dwriteFactory()->CreateTextLayout(l.text.c_str(), static_cast<UINT32>(l.text.size()), fmt.Get(), 500, 50,
+                                          layout.GetAddressOf());
+        DWRITE_TEXT_METRICS m{};
+        if (layout) {
+            layout->GetMetrics(&m);
+        }
+        textW = std::max(textW, m.widthIncludingTrailingWhitespace);
+    }
+    const float widthDip = kPadX * 2 + kDot + kDotGap + std::ceil(textW);
+    const int w = static_cast<int>(std::ceil(widthDip * scale));
+    const int h = tb.bottom - tb.top;
+    const int margin = static_cast<int>(kMarginRight * scale);
+    // Tìm khoảng trống giữa các nút; UIA lỗi thì coi như chỉ biết vùng khay.
+    std::optional<int> slotX = slot::findSlot(m_haveOccupied ? m_occupied : std::vector<slot::Interval>{},
+                                              static_cast<int>(tb.left), static_cast<int>(tray.left), w, margin);
+    if (!slotX || h <= 0) {
+        hide(); // hết chỗ → DisplayManager hiện tray icon
+        return;
+    }
+    const int x = *slotX;
+    SetWindowPos(m_hwnd, HWND_TOPMOST, x, tb.top, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    setShown(true);
+
+    // Vẽ vào DIB 32bpp premultiplied rồi UpdateLayeredWindow (alpha theo từng pixel).
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+    bi.bmiHeader.biWidth = w;
+    bi.bmiHeader.biHeight = -h;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    HDC screen = GetDC(nullptr);
+    HDC mem = CreateCompatibleDC(screen);
+    void* bits = nullptr;
+    HBITMAP dib = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    HGDIOBJ old = SelectObject(mem, dib);
+
+    auto props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                                              D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+                                              static_cast<float>(dpi), static_cast<float>(dpi));
+    ComPtr<ID2D1DCRenderTarget> rt;
+    if (dib && SUCCEEDED(d2dFactory()->CreateDCRenderTarget(&props, rt.GetAddressOf()))) {
+        RECT rc{0, 0, w, h};
+        rt->BindDC(mem, &rc);
+        rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        const bool dark = taskbarIsDark();
+        const Theme theme = makeTheme(dark);
+        ComPtr<ID2D1SolidColorBrush> brush;
+        rt->CreateSolidColorBrush(theme.text, brush.GetAddressOf());
+        rt->BeginDraw();
+        // Alpha gần 0 nhưng khác 0 để cả vùng nhận click (pixel alpha = 0 sẽ cho click xuyên qua).
+        rt->Clear(D2D1::ColorF(0, 0, 0, 0.01f));
+        const float total = kLineH * static_cast<float>(lines.size());
+        float y = (heightDip - total) / 2;
+        const D2D1_COLOR_F textColor = dark ? D2D1::ColorF(1, 1, 1, 0.95f) : D2D1::ColorF(0, 0, 0, 0.9f);
+        for (const auto& l : lines) {
+            float cy = y + kLineH / 2;
+            D2D1_COLOR_F dot = l.percent ? levelColor(theme, *l.percent) : theme.idle;
+            if (l.estimated) {
+                dot.a = 0.6f;
+            }
+            brush->SetColor(dot);
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(kPadX + kDot / 2, cy), kDot / 2, kDot / 2), brush.Get());
+            brush->SetColor(textColor);
+            const float tx = kPadX + kDot + kDotGap;
+            rt->DrawTextW(l.text.c_str(), static_cast<UINT32>(l.text.size()), fmt.Get(),
+                          D2D1::RectF(tx, y, widthDip, y + kLineH), brush.Get());
+            y += kLineH;
+        }
+        if (FAILED(rt->EndDraw())) {
+            rt.Reset();
+        }
+    }
+    if (rt) {
+        SIZE size{w, h};
+        POINT src{0, 0};
+        BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+        UpdateLayeredWindow(m_hwnd, screen, nullptr, &size, mem, &src, 0, &blend, ULW_ALPHA);
+    }
+    SelectObject(mem, old);
+    if (dib) {
+        DeleteObject(dib);
+    }
+    DeleteDC(mem);
+    ReleaseDC(nullptr, screen);
+}
+
+LRESULT CALLBACK TaskbarMeter::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    TaskbarMeter* self = nullptr;
+    if (msg == WM_NCCREATE) {
+        self = static_cast<TaskbarMeter*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+    } else {
+        self = reinterpret_cast<TaskbarMeter*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    }
+    if (!self) {
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    switch (msg) {
+    case WM_LBUTTONUP:
+        if (self->m_cb.onClick) {
+            self->m_cb.onClick();
+        }
+        return 0;
+    case WM_RBUTTONUP: {
+        POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        ClientToScreen(hwnd, &pt);
+        if (self->m_cb.onContextMenu) {
+            self->m_cb.onContextMenu(pt);
+        }
+        return 0;
+    }
+    case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
+    case WM_TIMER:
+        if (wp == kRelayoutTimer) {
+            self->relayout();
+        }
+        return 0;
+    case WM_NCDESTROY:
+        // Explorer tắt/khởi động lại cũng hủy cửa sổ con này.
+        if (self->m_hwnd == hwnd) {
+            self->m_hwnd = nullptr;
+            self->setShown(false);
+        }
+        break;
+    default: break;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+} // namespace aum::ui
