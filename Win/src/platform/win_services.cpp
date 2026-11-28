@@ -93,10 +93,16 @@ std::string WinEnvironment::getEnv(const char* name) const {
 Result<std::string> WinCredentialStore::read(CredentialId id) {
     switch (id) {
     case CredentialId::ClaudeOauth: {
-        auto path = m_env.homeDir() / L".claude" / L".credentials.json";
-        auto content = fileutil::readFile(path, 1u << 20);
+        auto content = fileutil::readFile(claudeDir(m_env) / L".credentials.json", 1u << 20);
         if (!content) {
             return fail(ErrorCode::NotAuthenticated, "Claude Code credential file not found");
+        }
+        return content;
+    }
+    case CredentialId::CodexAuth: {
+        auto content = fileutil::readFile(codexHome(m_env) / L"auth.json", 1u << 20);
+        if (!content) {
+            return fail(ErrorCode::NotAuthenticated, "Codex auth file not found");
         }
         return content;
     }

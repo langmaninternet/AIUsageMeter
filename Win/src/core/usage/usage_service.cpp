@@ -24,7 +24,7 @@ UsageSnapshot UsageService::refresh(const FetchContext& ctx) {
         try {
             st = m_providers[i]->fetch(ctx);
         } catch (const std::exception& e) {
-            // Provider không được ném exception, nhưng không để lỗi lọt ra làm crash app.
+            // Providers must not throw, but never let it crash the app.
             st.id = m_providers[i]->id();
             st.fetchedAt = snap.takenAt;
             st.lastError = Error{ErrorCode::Internal, e.what()};
@@ -39,7 +39,9 @@ void UsageService::start(Callback cb) {
     stop();
     m_thread = std::jthread([this, cb = std::move(cb)](std::stop_token stop) {
         while (!stop.stop_requested()) {
-            auto snap = refresh();
+            FetchContext ctx;
+            ctx.forceLive = m_forceLive.exchange(false);
+            auto snap = refresh(ctx);
             bool anyRunning = false;
             for (const auto& p : snap.providers) {
                 anyRunning |= p.runningProcesses > 0;
@@ -60,7 +62,10 @@ void UsageService::stop() {
     }
 }
 
-void UsageService::requestRefresh() {
+void UsageService::requestRefresh(bool forceLive) {
+    if (forceLive) {
+        m_forceLive = true;
+    }
     {
         std::lock_guard lock(m_mutex);
         m_wake = true;

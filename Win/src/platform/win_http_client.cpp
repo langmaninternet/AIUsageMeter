@@ -79,6 +79,8 @@ Result<HttpResponse> WinHttpClient::send(const HttpRequest& req) {
     // Không theo redirect sang host khác để token không bị gửi đi nơi khác.
     DWORD redirect = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
     WinHttpSetOption(request.h, WINHTTP_OPTION_REDIRECT_POLICY, &redirect, sizeof redirect);
+    DWORD noCookies = WINHTTP_DISABLE_COOKIES;
+    WinHttpSetOption(request.h, WINHTTP_OPTION_DISABLE_FEATURE, &noCookies, sizeof noCookies);
 
     std::wstring headers;
     for (const auto& [k, v] : req.headers) {

@@ -8,9 +8,9 @@
 namespace aum {
 
 struct ProviderCapabilities {
-    bool officialNumbers = false; // có số % chính thức từ provider
-    bool canPrime = false;        // prime có dời được giờ reset không
-    int sessionWindowMinutes = 0; // độ dài window "5h" (0 = không có)
+    bool officialNumbers = false; // the provider gives official percentages
+    bool canPrime = false;        // can priming move the reset time
+    int sessionWindowMinutes = 0; // length of the "5h" window (0 = none)
 };
 
 struct Platform {
@@ -22,7 +22,8 @@ struct Platform {
 };
 
 struct FetchContext {
-    bool allowNetwork = true; // false: chỉ dùng nguồn local (ví dụ khi đang bị rate limit)
+    bool allowNetwork = true; // false: local sources only
+    bool forceLive = false;   // user asked to refresh: ask the endpoint now (still at most once a minute)
 };
 
 class IProvider {
@@ -31,7 +32,7 @@ public:
     virtual ProviderId id() const = 0;
     virtual ProviderCapabilities capabilities() const = 0;
     virtual ProcessQuery processQuery() const = 0;
-    // Luôn trả ProviderStatus (kể cả khi lỗi: lastError được điền, windows có thể rỗng). Không ném exception.
+    // Always returns a ProviderStatus (on failure lastError is set and windows may be empty). Never throws.
     virtual ProviderStatus fetch(const FetchContext& ctx) = 0;
 };
 

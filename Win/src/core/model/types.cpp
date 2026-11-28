@@ -70,4 +70,15 @@ const UsageWindow* mostConstrained(const ProviderStatus& status) {
     return best;
 }
 
+void expireWindows(std::vector<UsageWindow>& windows, SysSeconds now) {
+    for (auto& w : windows) {
+        if (w.resetsAt && *w.resetsAt <= now) {
+            w.usedPercent = 0.0;
+            w.resetsAt.reset();
+            w.startedAt.reset();
+            w.confidence = Confidence::Estimated;
+        }
+    }
+}
+
 } // namespace aum

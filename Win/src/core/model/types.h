@@ -20,12 +20,12 @@ enum class Confidence { Official, Estimated, Unknown };
 
 struct UsageWindow {
     WindowKind kind = WindowKind::Session5h;
-    std::string label;                  // "5h", "Tuần", "Tuần · Opus"
+    std::string label;                  // "5h", "Week", "Week · Opus"
     std::optional<double> usedPercent;  // 0..100
     std::optional<SysSeconds> resetsAt; // UTC
     std::optional<SysSeconds> startedAt;
     std::optional<int> windowMinutes;
-    std::optional<std::int64_t> tokens; // chỉ có khi tự tính từ JSONL
+    std::optional<std::int64_t> tokens; // only when estimated from local JSONL
     Confidence confidence = Confidence::Unknown;
 };
 
@@ -34,10 +34,10 @@ struct ProviderStatus {
     bool installed = false;
     bool authenticated = false;
     int runningProcesses = 0;
-    std::string plan; // "Max 5x", "Plus"… nếu biết
+    std::string plan; // "Max 5x", "Plus"… when known
     std::vector<UsageWindow> windows;
     SysSeconds fetchedAt{};
-    std::optional<SysSeconds> dataAsOf; // thời điểm của số liệu (Codex: event cuối)
+    std::optional<SysSeconds> dataAsOf; // when the numbers were produced (endpoint answer, cache, last CLI event)
     std::optional<Error> lastError;
 };
 
@@ -51,7 +51,10 @@ const char* displayName(ProviderId id);
 const char* toString(WindowKind kind);
 const char* toString(Confidence c);
 
-// Window đang gần giới hạn nhất (theo %), dùng cho tray / chế độ thu gọn.
+// The window closest to its limit (by percent), for the tray / compact mode.
 const UsageWindow* mostConstrained(const ProviderStatus& status);
+
+// Numbers read before a window reset are stale: a window whose resetsAt <= now counts as reset (0%, estimated).
+void expireWindows(std::vector<UsageWindow>& windows, SysSeconds now);
 
 } // namespace aum

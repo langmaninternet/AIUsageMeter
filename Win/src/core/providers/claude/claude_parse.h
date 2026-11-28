@@ -1,7 +1,7 @@
 #pragma once
 
-// Hàm parse thuần cho Claude Code (không IO), để test bằng fixture.
-// Định dạng: docs/03-providers.md#claude-code
+// Pure parsers for Claude Code data (no IO), tested with fixtures.
+// Formats: docs/03-providers.md#claude-code
 
 #include "model/types.h"
 
@@ -14,7 +14,7 @@
 namespace aum::claude {
 
 struct Credentials {
-    std::string accessToken; // KHÔNG log, KHÔNG hiển thị
+    std::string accessToken; // NEVER log or display
     std::optional<SysSeconds> expiresAt;
     std::string subscriptionType;
     std::string rateLimitTier;
@@ -22,11 +22,26 @@ struct Credentials {
 
 Result<Credentials> parseCredentials(std::string_view json);
 
-// "max" + "default_claude_max_5x" → "Max 5x"; "pro" → "Pro"; "team" → "Team".
+// Usable for a request: present and valid for more than a minute (Claude Code renews it itself, we never do).
+bool tokenUsable(const Credentials& c, SysSeconds now);
+
+// From .credentials.json: "max" + "default_claude_max_5x" → "Max 5x"; "pro" → "Pro"; "team" → "Team".
 std::string planDisplayName(std::string_view subscriptionType, std::string_view rateLimitTier);
 
-// Response của GET /api/oauth/usage → các window chính thức (five_hour, seven_day, seven_day_opus, seven_day_sonnet).
+// Response of GET /api/oauth/usage → official windows (five_hour, seven_day, seven_day_opus, seven_day_sonnet).
 Result<std::vector<UsageWindow>> parseUsageResponse(std::string_view json);
+
+// ~/.claude.json, written by Claude Code itself.
+struct ClaudeConfig {
+    std::vector<UsageWindow> cachedWindows;     // cachedUsageUtilization.utilization (same shape as the endpoint)
+    std::optional<SysSeconds> cachedAt;         // cachedUsageUtilization.fetchedAtMs
+    std::string plan;                           // from oauthAccount: "Team Standard", "Max 20x", "Pro"…
+};
+std::optional<ClaudeConfig> parseClaudeConfig(std::string_view json);
+
+// oauthAccount fields → plan name. organizationType "claude_team" + seatTier "team_standard" → "Team Standard";
+// "claude_max" + userRateLimitTier "default_claude_max_20x" → "Max 20x".
+std::string planFromAccount(std::string_view organizationType, std::string_view seatTier, std::string_view userTier);
 
 struct AssistantEvent {
     SysSeconds timestamp{};
@@ -34,7 +49,7 @@ struct AssistantEvent {
     std::int64_t tokens = 0; // input + output + cache_creation + cache_read
 };
 
-// Một dòng JSONL → event assistant (nullopt nếu không phải assistant hoặc hỏng).
+// One JSONL line → assistant event (nullopt when not an assistant message or malformed).
 std::optional<AssistantEvent> parseJsonlLine(std::string_view line);
 
 struct LocalEstimate {
@@ -45,8 +60,8 @@ struct LocalEstimate {
     std::optional<SysSeconds> lastActivity;
 };
 
-// Tái dựng window đang hiệu lực tại `now` từ danh sách event (không cần sắp xếp trước, có dedup theo messageId).
-// roundingMinutes > 0: làm tròn giờ bắt đầu window xuống bội số đó (calibration, xem docs/04-scheduler.md).
+// Rebuild the window active at `now` from events (any order; deduplicated by messageId).
+// roundingMinutes > 0: floor the window start to that multiple (calibration, see docs/04-scheduler.md).
 LocalEstimate estimateSessionWindow(std::vector<AssistantEvent> events, SysSeconds now, int windowMinutes = 300,
                                     int roundingMinutes = 0);
 

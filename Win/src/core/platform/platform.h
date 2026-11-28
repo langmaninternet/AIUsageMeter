@@ -1,7 +1,7 @@
 #pragma once
 
-// Interface cho mọi thứ phụ thuộc hệ điều hành. Hiện thực: Win/src/platform/ (Windows), sau này Mac/.
-// core/ chỉ thấy các interface này, không include header của OS.
+// Interfaces for everything OS-dependent. Implementations: Win/src/platform/ (Windows), later Mac/.
+// core/ only sees these interfaces and never includes OS headers.
 
 #include "model/error.h"
 
@@ -29,31 +29,32 @@ struct HttpResponse {
 class IHttpClient {
 public:
     virtual ~IHttpClient() = default;
-    // Lỗi kết nối → ErrorCode::Network. HTTP status bất kỳ (kể cả 4xx/5xx) → trả về HttpResponse.
+    // Connection failure → ErrorCode::Network. Any HTTP status (including 4xx/5xx) → HttpResponse.
     virtual Result<HttpResponse> send(const HttpRequest& request) = 0;
 };
 
 enum class CredentialId {
-    ClaudeOauth, // Win: ~/.claude/.credentials.json; Mac: Keychain "Claude Code-credentials"
+    ClaudeOauth, // Win: <claude dir>/.credentials.json; Mac: Keychain "Claude Code-credentials"
+    CodexAuth,   // <codex home>/auth.json
 };
 
 class ICredentialStore {
 public:
     virtual ~ICredentialStore() = default;
-    // Trả nội dung thô (JSON). CHỈ ĐỌC: không bao giờ ghi/sửa/copy credential của CLI.
+    // Raw content (JSON). READ ONLY: never write, modify or copy a CLI's credentials.
     virtual Result<std::string> read(CredentialId id) = 0;
 };
 
 struct ProcessQuery {
-    std::vector<std::string> exeNames;          // so khớp tên file exe, không phân biệt hoa thường
-    std::vector<std::string> pathExcludes;      // bỏ qua nếu đường dẫn exe chứa chuỗi này
-    std::vector<std::string> nodeCmdlineMarker; // với node(.exe): đếm nếu command line chứa chuỗi này
+    std::vector<std::string> exeNames;          // matched against the exe file name, case-insensitive
+    std::vector<std::string> pathExcludes;      // skip when the exe path contains this
+    std::vector<std::string> nodeCmdlineMarker; // node(.exe): count when its command line contains this
 };
 
 class IProcessScanner {
 public:
     virtual ~IProcessScanner() = default;
-    // Đếm số process khớp với từng query, chỉ chụp danh sách process một lần.
+    // Count processes matching each query, from a single process snapshot.
     virtual std::vector<int> count(std::span<const ProcessQuery> queries) = 0;
 };
 
@@ -63,7 +64,7 @@ public:
     virtual std::filesystem::path homeDir() const = 0;
     virtual std::filesystem::path configDir() const = 0; // Win: %APPDATA%\AIUsageMeter
     virtual std::filesystem::path dataDir() const = 0;   // Win: %LOCALAPPDATA%\AIUsageMeter
-    virtual std::string getEnv(const char* name) const = 0;
+    virtual std::string getEnv(const char* name) const = 0; // UTF-8, "" when unset
 };
 
 class IClock {
@@ -78,5 +79,10 @@ public:
         return std::chrono::time_point_cast<std::chrono::seconds>(std::chrono::system_clock::now());
     }
 };
+
+// Where the CLIs keep their data (same rules as the CLIs themselves).
+std::filesystem::path claudeDir(const IEnvironment& env);        // $CLAUDE_CONFIG_DIR or ~/.claude
+std::filesystem::path claudeConfigFile(const IEnvironment& env); // $CLAUDE_CONFIG_DIR/.claude.json or ~/.claude.json
+std::filesystem::path codexHome(const IEnvironment& env);        // $CODEX_HOME or ~/.codex
 
 } // namespace aum

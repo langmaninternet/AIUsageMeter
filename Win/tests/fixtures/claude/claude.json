@@ -1,0 +1,31 @@
+{
+  "numStartups": 3,
+  "userID": "fake-user-id",
+  "oauthAccount": {
+    "accountUuid": "00000000-0000-0000-0000-000000000001",
+    "emailAddress": "someone@example.com",
+    "organizationType": "claude_team",
+    "seatTier": "team_standard",
+    "userRateLimitTier": "default_raven",
+    "billingType": "stripe_subscription",
+    "hasExtraUsageEnabled": false
+  },
+  "cachedUsageUtilization": {
+    "fetchedAtMs": 1795842000000,
+    "utilization": {
+      "five_hour": {
+        "utilization": 40,
+        "resets_at": "2026-11-28T07:50:00.620345+00:00"
+      },
+      "seven_day": {
+        "utilization": 30,
+        "resets_at": "2026-11-30T07:00:00.620373+00:00"
+      }
+    }
+  },
+  "projects": {
+    "D:/fake": {
+      "allowedTools": []
+    }
+  }
+}

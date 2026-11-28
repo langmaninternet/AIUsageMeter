@@ -53,7 +53,7 @@ TEST_CASE("claude: parse usage response") {
     CHECK((*w)[1].kind == WindowKind::Weekly);
     CHECK((*w)[1].usedPercent == 34.0);
     CHECK((*w)[2].kind == WindowKind::WeeklyModel);
-    CHECK((*w)[2].label == "Tuần · Opus");
+    CHECK((*w)[2].label == "Week · Opus");
 }
 
 TEST_CASE("claude: usage response edge cases") {
@@ -112,4 +112,38 @@ TEST_CASE("claude: estimate session window with dedup") {
     // Làm tròn 10 phút: 03:00:10 → 03:00:00.
     auto rounded = claude::estimateSessionWindow(events, at("2026-11-28T05:00:00Z"), 300, 10);
     CHECK(timeutil::formatIso8601(*rounded.windowStart) == "2026-11-28T03:00:00Z");
+}
+
+TEST_CASE("claude: ~/.claude.json cache and plan") {
+    auto cfg = claude::parseClaudeConfig(aumtest::readFixture("claude/claude.json"));
+    REQUIRE(cfg.has_value());
+    CHECK(cfg->plan == "Team Standard");
+    REQUIRE(cfg->cachedAt.has_value());
+    CHECK(timeutil::formatIso8601(*cfg->cachedAt) == "2026-11-28T05:00:00Z");
+    REQUIRE(cfg->cachedWindows.size() == 2);
+    CHECK(cfg->cachedWindows[0].usedPercent == 40.0);
+    CHECK(cfg->cachedWindows[1].label == "Week");
+    CHECK(!claude::parseClaudeConfig("not json").has_value());
+    auto empty = claude::parseClaudeConfig("{}");
+    REQUIRE(empty.has_value());
+    CHECK(empty->cachedWindows.empty());
+}
+
+TEST_CASE("claude: plan from oauthAccount") {
+    CHECK(claude::planFromAccount("claude_team", "team_standard", "default_raven") == "Team Standard");
+    CHECK(claude::planFromAccount("claude_max", "", "default_claude_max_20x") == "Max 20x");
+    CHECK(claude::planFromAccount("claude_pro", "", "") == "Pro");
+    CHECK(claude::planFromAccount("", "", "").empty());
+}
+
+TEST_CASE("claude: token usable only with more than a minute left") {
+    claude::Credentials c;
+    c.accessToken = "x";
+    auto now = at("2026-11-28T05:00:00Z");
+    c.expiresAt = now + seconds(30);
+    CHECK(!claude::tokenUsable(c, now));
+    c.expiresAt = now + seconds(120);
+    CHECK(claude::tokenUsable(c, now));
+    c.expiresAt.reset();
+    CHECK(claude::tokenUsable(c, now));
 }

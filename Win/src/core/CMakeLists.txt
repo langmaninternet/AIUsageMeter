@@ -1,4 +1,4 @@
-# aum_core: logic dùng chung, C++ chuẩn, không include header của hệ điều hành.
+# aum_core: shared logic, standard C++, never includes OS headers.
 add_library(aum_core STATIC
     model/types.cpp
     model/snapshot_json.cpp
@@ -6,6 +6,8 @@ add_library(aum_core STATIC
     util/time.cpp
     util/file.cpp
     util/slot.cpp
+    util/jwt.cpp
+    platform/paths.cpp
     providers/claude/claude_parse.cpp
     providers/claude/claude_provider.cpp
     providers/codex/codex_parse.cpp

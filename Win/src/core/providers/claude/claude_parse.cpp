@@ -13,15 +13,26 @@ namespace {
 
 std::string capitalize(std::string_view s) {
     std::string out(s);
+    for (char& c : out) {
+        if (c == '_') {
+            c = ' ';
+        }
+    }
     if (!out.empty()) {
         out[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
     }
     return out;
 }
 
+// "claude_team" → "Team" (part after the first '_').
+std::string afterUnderscore(std::string_view s) {
+    auto at = s.find('_');
+    return capitalize(at == std::string_view::npos ? s : s.substr(at + 1));
+}
+
 std::optional<UsageWindow> parseWindow(const json::Value& v, WindowKind kind, const char* label, int minutes) {
     if (!v.isObject()) {
-        return std::nullopt; // null = window không áp dụng cho gói này
+        return std::nullopt; // null = window does not apply to this plan
     }
     UsageWindow w;
     w.kind = kind;
@@ -43,6 +54,25 @@ std::optional<UsageWindow> parseWindow(const json::Value& v, WindowKind kind, co
     return w;
 }
 
+// five_hour / seven_day / seven_day_opus / seven_day_sonnet of a usage object (endpoint answer or the cache).
+std::vector<UsageWindow> windowsOf(const json::Value& util) {
+    std::vector<UsageWindow> out;
+    constexpr int kWeek = 7 * 24 * 60;
+    if (auto w = parseWindow(util["five_hour"], WindowKind::Session5h, "5h", 300)) {
+        out.push_back(std::move(*w));
+    }
+    if (auto w = parseWindow(util["seven_day"], WindowKind::Weekly, "Week", kWeek)) {
+        out.push_back(std::move(*w));
+    }
+    if (auto w = parseWindow(util["seven_day_opus"], WindowKind::WeeklyModel, "Week · Opus", kWeek)) {
+        out.push_back(std::move(*w));
+    }
+    if (auto w = parseWindow(util["seven_day_sonnet"], WindowKind::WeeklyModel, "Week · Sonnet", kWeek)) {
+        out.push_back(std::move(*w));
+    }
+    return out;
+}
+
 } // namespace
 
 Result<Credentials> parseCredentials(std::string_view text) {
@@ -60,12 +90,16 @@ Result<Credentials> parseCredentials(std::string_view text) {
         return fail(ErrorCode::NotAuthenticated, "no access token");
     }
     if (auto ms = oauth["expiresAt"].getInt()) {
-        // Đã kiểm chứng: epoch mili giây. Phòng hờ trường hợp là giây.
+        // Verified: epoch milliseconds. Accept seconds just in case.
         c.expiresAt = *ms > 100'000'000'000LL ? timeutil::fromUnixMillis(*ms) : timeutil::fromUnix(*ms);
     }
     c.subscriptionType = oauth["subscriptionType"].asString();
     c.rateLimitTier = oauth["rateLimitTier"].asString();
     return c;
+}
+
+bool tokenUsable(const Credentials& c, SysSeconds now) {
+    return !c.accessToken.empty() && (!c.expiresAt || *c.expiresAt > now + std::chrono::seconds(60));
 }
 
 std::string planDisplayName(std::string_view sub, std::string_view tier) {
@@ -83,6 +117,23 @@ std::string planDisplayName(std::string_view sub, std::string_view tier) {
     return name;
 }
 
+std::string planFromAccount(std::string_view org, std::string_view seat, std::string_view userTier) {
+    std::string plan;
+    if (!org.empty()) {
+        plan = afterUnderscore(org); // claude_pro, claude_max, claude_team, claude_enterprise
+    }
+    if (seat.find('_') != std::string_view::npos) {
+        plan += (plan.empty() ? "" : " ") + afterUnderscore(seat); // team_standard → Standard
+    }
+    for (std::string_view x : {"20x", "5x"}) {
+        if (userTier.ends_with(x) && plan.find(x) == std::string::npos) {
+            plan += (plan.empty() ? "" : " ") + std::string(x); // default_claude_max_20x → Max 20x
+            break;
+        }
+    }
+    return plan;
+}
+
 Result<std::vector<UsageWindow>> parseUsageResponse(std::string_view text) {
     auto doc = json::parse(text);
     if (!doc) {
@@ -91,27 +142,36 @@ Result<std::vector<UsageWindow>> parseUsageResponse(std::string_view text) {
     if (!doc->isObject()) {
         return fail(ErrorCode::Parse, "usage response is not an object");
     }
-    std::vector<UsageWindow> out;
-    if (auto w = parseWindow((*doc)["five_hour"], WindowKind::Session5h, "5h", 300)) {
-        out.push_back(std::move(*w));
-    }
-    if (auto w = parseWindow((*doc)["seven_day"], WindowKind::Weekly, "Tuần", 7 * 24 * 60)) {
-        out.push_back(std::move(*w));
-    }
-    if (auto w = parseWindow((*doc)["seven_day_opus"], WindowKind::WeeklyModel, "Tuần · Opus", 7 * 24 * 60)) {
-        out.push_back(std::move(*w));
-    }
-    if (auto w = parseWindow((*doc)["seven_day_sonnet"], WindowKind::WeeklyModel, "Tuần · Sonnet", 7 * 24 * 60)) {
-        out.push_back(std::move(*w));
-    }
+    auto out = windowsOf(*doc);
     if (out.empty()) {
         return fail(ErrorCode::NoData, "usage response has no known windows");
     }
     return out;
 }
 
+std::optional<ClaudeConfig> parseClaudeConfig(std::string_view text) {
+    auto doc = json::parse(text);
+    if (!doc || !doc->isObject()) {
+        return std::nullopt;
+    }
+    ClaudeConfig cfg;
+    const auto& cached = (*doc)["cachedUsageUtilization"];
+    if (cached.isObject()) {
+        cfg.cachedWindows = windowsOf(cached["utilization"]);
+        if (auto ms = cached["fetchedAtMs"].getInt()) {
+            cfg.cachedAt = timeutil::fromUnixMillis(*ms);
+        }
+    }
+    const auto& acc = (*doc)["oauthAccount"];
+    if (acc.isObject()) {
+        cfg.plan = planFromAccount(acc["organizationType"].asString(), acc["seatTier"].asString(),
+                                   acc["userRateLimitTier"].asString());
+    }
+    return cfg;
+}
+
 std::optional<AssistantEvent> parseJsonlLine(std::string_view line) {
-    // Lọc nhanh trước khi parse JSON cả dòng.
+    // Cheap filter before parsing the whole line.
     if (line.find("\"assistant\"") == std::string_view::npos || line.find("\"usage\"") == std::string_view::npos) {
         return std::nullopt;
     }
@@ -143,7 +203,7 @@ LocalEstimate estimateSessionWindow(std::vector<AssistantEvent> events, SysSecon
                                     int roundingMinutes) {
     std::sort(events.begin(), events.end(),
               [](const AssistantEvent& a, const AssistantEvent& b) { return a.timestamp < b.timestamp; });
-    // Một message có nhiều dòng (mỗi content block một dòng) cùng message.id → chỉ tính một lần.
+    // One message is written as several lines (one per content block) with the same message.id: count it once.
     std::unordered_set<std::string> seen;
     const auto length = std::chrono::minutes(windowMinutes);
     LocalEstimate cur;
