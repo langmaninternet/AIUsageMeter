@@ -1,0 +1,4 @@
+{
+    "cmake.sourceDirectory": "${workspaceFolder}/Win",
+    "cmake.useCMakePresets": "always"
+}

@@ -67,6 +67,7 @@ cd Win
 ```
 
 - `build.ps1` locates Visual Studio via `vswhere` and loads `vcvars64`. In a Developer PowerShell you can call `cmake --preset debug`, `cmake --build --preset debug`, `ctest --preset debug` directly.
+- VS Code: open the repo root and press **F5** (`.vscode/launch.json` builds the debug preset via `build.ps1 -NoTest`, then launches `aum.exe` under `cppvsdbg`). Needs the C/C++ extension (`ms-vscode.cpptools`).
 - Output: `Win/build/<preset>/` (gitignored). Tests: `Win/build/<preset>/tests/aum_tests.exe [filter]`.
 - Test fixtures live in `Win/tests/fixtures/` and **contain only fake data**.
 
