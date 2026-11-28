@@ -27,7 +27,6 @@ Config configFromJson(const json::Value& v) {
     c.display.taskbarMeter = d["taskbarMeter"].asBool(c.display.taskbarMeter);
     c.display.widgetsBoard = d["widgetsBoard"].asBool(c.display.widgetsBoard);
     c.display.desktopWidget = d["desktopWidget"].asBool(c.display.desktopWidget);
-    c.display.trayIcon = d["trayIcon"].asString() == "always" ? TrayMode::Always : TrayMode::Auto;
 
     const auto& w = v["widget"];
     c.widget.x = optInt(w["x"]);
@@ -50,7 +49,6 @@ json::Value toJson(const Config& c) {
     d.set("taskbarMeter", c.display.taskbarMeter);
     d.set("widgetsBoard", c.display.widgetsBoard);
     d.set("desktopWidget", c.display.desktopWidget);
-    d.set("trayIcon", c.display.trayIcon == TrayMode::Always ? "always" : "auto");
     v.set("display", std::move(d));
 
     auto w = json::Value::object();

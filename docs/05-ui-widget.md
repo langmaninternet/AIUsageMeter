@@ -11,42 +11,36 @@
 | Settings | Settings window (plain Win32 dialog) | SwiftUI Settings |
 | Notifications | Toast (WinRT `ToastNotificationManager`) | `UserNotifications` |
 
-## Windows: flexible display modes
-
-The user turns each surface on/off separately in Settings:
+## Windows: display surfaces
 
 ```jsonc
 "display": {
-  "taskbarMeter": true,    // small tile on the taskbar
+  "taskbarMeter": true,    // small tile on the taskbar (extra, when there is room)
   "widgetsBoard": true,    // widget in the Win+W board
-  "desktopWidget": false,  // widget window on the desktop
-  "trayIcon": "auto"       // auto | always
+  "desktopWidget": false   // widget window on the desktop
 }
 ```
 
-**Mandatory rule: there is always at least one place on the taskbar where the app is visible.**
+**Rule: the tray icon is always shown.** It is the one stable place to reach the app (click opens the widget, right-click opens the menu). There is no option to hide it.
 
-- A widget is visible on the taskbar (taskbar meter enabled and attached successfully) → no tray icon (unless `trayIcon = "always"`).
-- No widget is visible on the taskbar → **show the tray icon automatically**.
+The taskbar mini meter is an **extra** surface shown on top of that whenever it can be:
 
-"No widget visible" covers these cases:
+| Meter hidden when | How it is detected |
+|-------------------|--------------------|
+| The user turned it off | Config |
+| Attaching to the taskbar failed (Explorer changed its structure, is restarting) | Attach result; `TaskbarCreated` message |
+| No free gap on the taskbar is wide enough | UI Automation + `core/util/slot` |
+| The taskbar auto-hides | `SHAppBarMessage(ABM_GETSTATE)`, `ABN_STATECHANGE` |
+| A full-screen app (game, video, presentation) covers the taskbar | `ABN_FULLSCREENAPP`, `SHQueryUserNotificationState` |
 
-| Case | How it is detected |
-|------|--------------------|
-| The user turned off the taskbar meter in the app | Config |
-| Attaching the mini meter to the taskbar failed (Explorer changed its structure, is restarting) | Attach result; `TaskbarCreated` message |
-| The taskbar auto-hides, or the primary monitor changed | `SHAppBarMessage(ABM_GETSTATE)`, `WM_DISPLAYCHANGE` |
-| The user only enabled the Widgets Board but **turned off the Windows Widgets button** on the taskbar | Registry `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\TaskbarDa` = 0. ⚠️ Needs verification on newer Windows builds |
-| The machine lacks the Windows App SDK runtime / the Widgets Board cannot be registered | Error when registering the provider |
+Showing or hiding the meter never adds or removes the tray icon. (An earlier design toggled the tray icon whenever the meter appeared or disappeared; together with a meter that hid itself by mistake, the app kept flipping between the two, see the implementation notes.)
 
-Note: the Widgets Board is **only a secondary surface**. It lives in the Win+W board and is not always visible, so enabling the Widgets Board cannot replace the tray icon or the taskbar meter.
+Note: the Widgets Board is **only a secondary surface**. It lives in the Win+W board and is not always visible.
 
 Consequences for the code:
 
-- `DisplayManager` (in `Win/src/ui/`) holds the actual state of each surface (enabled in config and whether it can be shown). It recomputes when the config changes or when an Explorer event arrives.
-- The tray icon is created and destroyed dynamically via `Shell_NotifyIcon(NIM_ADD/NIM_DELETE)`.
-- The right-click menu (Settings, Pause scheduler, Exit) exists on **both** the tray icon and the taskbar meter. The user can always open Settings, in any mode.
-- Settings does not allow turning off every surface at once. If the user turns them all off, the tray icon still shows.
+- `App` (in `Win/src/ui/app_ui.cpp`) adds the tray icon at start-up and re-adds it after `TaskbarCreated`; the meter is attached/detached independently.
+- The right-click menu exists on **both** the tray icon and the taskbar meter.
 
 ## Windows: taskbar and Widgets Board
 
@@ -112,15 +106,20 @@ The weather tile at the left corner of the Windows 11 taskbar is **the Widgets B
 - The whole widget is a drag area (`HTCAPTION`); right-click opens the menu. The position is saved to `config.json` on mouse release. The default position anchors to the bottom-right corner of the work area.
 - Notifications use the `Shell_NotifyIcon` balloon (`NIF_INFO`, which Windows 10/11 shows as a toast). WinRT `ToastNotificationManager` is not used yet because it needs an AppUserModelID + shortcut/package identity; we will switch once the sparse package exists (M2.5).
 - Notification rules live in `core/usage/alerts` (unit-tested): no alert the first time a window is seen; crossing several thresholds at once alerts only the highest one; a `resets_at` shift of under 2 minutes is not treated as a reset.
-- **Taskbar mini meter on Windows 11** (verified 2026-11-28): a **child** window of `Shell_TrayWnd` cannot be shown, because the taskbar's XAML (DirectComposition) layer draws over every child window. The meter is therefore a **layered popup owned by `Shell_TrayWnd`** (owner): an owned window always stays above its owner and is destroyed automatically when Explorer exits; it is drawn with `UpdateLayeredWindow` (per-pixel alpha).
+- **Taskbar mini meter on Windows 11** (verified 2026-11-28): a **child** window of `Shell_TrayWnd` cannot be shown, because the taskbar's XAML (DirectComposition) layer draws over every child window. The meter is therefore a **layered popup owned by `Shell_TrayWnd`** (owner), destroyed automatically when Explorer exits, drawn with `UpdateLayeredWindow` (per-pixel alpha).
+  - Position, size and content are set in **one** `UpdateLayeredWindow` call, and the window is shown only after it has content.
+  - Verified on build 26300 (2026-11-28): being owned by the taskbar is **not** enough to stay above it. Explorer raises the taskbar over its owned windows (foreground changes, clicks on the taskbar), which left the meter "shown" but invisible. The meter re-asserts `HWND_TOPMOST` on every draw and on `EVENT_SYSTEM_FOREGROUND`. It is still below Start, the flyouts and full-screen apps (and hides for the latter).
 - The rects of `ReBarWindow32`/`MSTaskSwWClass` **do not reflect the app-button area** on Windows 11. The meter measures the actual positions of the buttons (Widgets, Start, Search, apps) via **UI Automation**, then picks a free slot (`core/util/slot`): it prefers the gap next to the system tray, otherwise the rightmost gap that is wide enough (e.g. on the left, next to Start), always right-aligned in the gap. If no room is left, the meter hides and the tray icon shows.
-- The weather text next to the Widgets button is drawn **outside** the button's UIA rect. Its real extent is measured from the screen pixels between the Widgets button and the next button (`BitBlt` without `CAPTUREBLT`, so the meter's own layered window is not captured), by looking for sharp local contrast (the Mica background changes smoothly). If the capture fails, 96 DIP are reserved instead.
+- The weather text next to the Widgets button is drawn **outside** the button's UIA rect. Its real extent is measured from the screen pixels between the Widgets button and the next button (`BitBlt`). With DWM the capture **includes** layered windows even without `CAPTUREBLT`, so the meter skips its own columns; before this fix it measured itself, concluded there was no room, hid, found room on the next pass, and so on, by looking for sharp local contrast (the Mica background changes smoothly). If the capture fails, 96 DIP are reserved instead.
 - **Adaptive detail**: the meter picks the richest layout that fits the chosen gap, one line per provider, columns aligned across lines:
   1. `C  5h 42% 1:12  Wk 35% Mon 14:00`
   2. `C  5h 42% 1:12  Wk 35% Mon`
   3. `C  5h 42% 1:12  Wk 35%`
   4. `C 42% · 1:12` (the window closest to its limit; countdown only within 24h)
   5. `C 42%`
-  Reset times are drawn dimmer than percentages.
-- Re-measure when a top-level window is shown/hidden/destroyed (`SetWinEventHook`, 1s debounce) and every minute. Auto-hiding taskbar: the meter hides, the tray icon shows.
+  Reset times use the secondary text color.
+- **Native look**: the taskbar's own font (Segoe UI Variable Text, 12 px, falls back to Segoe UI) and text colors (TextFillColorPrimary/Secondary for the light/dark taskbar); a small usage ring per provider instead of a dot; the same rounded hover/pressed plate as taskbar buttons; a tooltip with the same text as the tray icon.
+- **Stable position**: the meter stays in the gap it is in and only moves to another gap if that gap shows a richer detail level (`findSlot(..., stickTo)`), so it does not jump back and forth as windows open and close.
+- **Limits** (no API exists for third-party taskbar content): the meter is an overlay, so taskbar buttons do not make room for it, it does not take part in taskbar animations, and when buttons slide under it there is a short delay (250 ms, then 1 s) before it moves. The official, fully integrated surface is the Widgets Board (M2.5).
+- Re-measure when a top-level window is shown/hidden/destroyed (`SetWinEventHook`, 250 ms + 1 s debounce), on appbar notifications (`ABN_POSCHANGED`, `ABN_STATECHANGE`) and every minute. Auto-hiding taskbar or full-screen app: the meter hides (the tray icon is always there).
 - Settings: currently a right-click menu (Show widget, Always on top, Compact, Start with Windows, Open config folder). The full Settings window comes with the schedule UI in M3.

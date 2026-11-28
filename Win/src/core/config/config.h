@@ -11,13 +11,11 @@
 
 namespace aum {
 
-enum class TrayMode { Auto, Always };
-
 struct DisplayConfig {
     bool taskbarMeter = true;
     bool widgetsBoard = true;
     bool desktopWidget = true;
-    TrayMode trayIcon = TrayMode::Auto;
+    // The tray icon is always shown (docs/05-ui-widget.md#windows-display-surfaces); no option.
 };
 
 struct WidgetConfig {

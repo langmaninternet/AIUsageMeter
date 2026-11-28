@@ -18,7 +18,7 @@ add_executable(aum WIN32
     ui/taskbar_meter.cpp
     app/aum.rc
 )
-target_link_libraries(aum PRIVATE aum_platform d2d1 dwrite windowscodecs dwmapi)
+target_link_libraries(aum PRIVATE aum_platform d2d1 dwrite windowscodecs dwmapi comctl32)
 if(MSVC)
     # Hand-written manifest in aum.rc (Per-Monitor V2 DPI, UTF-8 code page, common controls v6).
     target_link_options(aum PRIVATE /MANIFEST:NO)

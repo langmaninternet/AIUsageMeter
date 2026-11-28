@@ -95,4 +95,26 @@ std::wstring widen(const std::string& s) {
     return win::widen(s);
 }
 
+std::wstring usageSummary(const UsageSnapshot& snap, SysSeconds now) {
+    std::wstring tip;
+    for (const auto& p : snap.providers) {
+        if (!p.installed) {
+            continue;
+        }
+        if (!tip.empty()) {
+            tip += L"\n";
+        }
+        tip += widen(displayName(p.id));
+        if (const UsageWindow* w = mostConstrained(p)) {
+            tip += L" " + widen(w->label) + L" " + widen(percentText(*w));
+            if (w->resetsAt) {
+                tip += L" · reset " + widen(localTime(*w->resetsAt, now));
+            }
+        } else if (p.lastError) {
+            tip += L": " + widen(errorText(*p.lastError, p.id));
+        }
+    }
+    return tip.empty() ? std::wstring(L"AIUsageMeter") : tip;
+}
+
 } // namespace aum::ui

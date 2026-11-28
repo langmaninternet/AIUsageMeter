@@ -9,20 +9,19 @@ TEST_CASE("config: defaults from empty object") {
     CHECK(c.claudeEnabled);
     CHECK(c.codexEnabled);
     CHECK(c.display.taskbarMeter);
-    CHECK(c.display.trayIcon == TrayMode::Auto);
     CHECK(!c.widget.x.has_value());
 }
 
 TEST_CASE("config: round trip") {
     Config c;
     c.codexEnabled = false;
-    c.display.trayIcon = TrayMode::Always;
+    c.display.taskbarMeter = false;
     c.widget.x = -120; // a monitor on the left has negative coordinates
     c.widget.y = 40;
     c.widget.compact = true;
     auto back = configFromJson(toJson(c));
     CHECK(!back.codexEnabled);
-    CHECK(back.display.trayIcon == TrayMode::Always);
+    CHECK(!back.display.taskbarMeter);
     CHECK(back.widget.x == -120);
     CHECK(back.widget.y == 40);
     CHECK(back.widget.compact);

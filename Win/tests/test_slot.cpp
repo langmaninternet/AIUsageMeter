@@ -41,3 +41,13 @@ TEST_CASE("slot: gap at the taskbar's left edge needs no left margin") {
     CHECK(*x == 0);
     CHECK(!findSlot({{79, 1000}}, 0, 1000, 70, 10).has_value());
 }
+
+TEST_CASE("slot: stickTo keeps the current gap even when another gap is preferred") {
+    // Gaps: 0..100 (left) and 900..1000 (right, normally preferred).
+    std::vector<Interval> occ{{100, 900}};
+    auto x = findSlot(occ, 0, 1000, 60, 10, 50);
+    REQUIRE(x.has_value());
+    CHECK(*x == 100 - 10 - 60);
+    CHECK(!findSlot(occ, 0, 1000, 95, 10, 50).has_value()); // does not fit there → no slot (caller falls back)
+    CHECK(!findSlot(occ, 0, 1000, 60, 10, 500).has_value()); // point inside occupied space
+}

@@ -4,7 +4,8 @@
 
 namespace aum::slot {
 
-std::optional<int> findSlot(std::vector<Interval> occupied, int rangeLeft, int rangeRight, int width, int margin) {
+std::optional<int> findSlot(std::vector<Interval> occupied, int rangeLeft, int rangeRight, int width, int margin,
+                            std::optional<int> stickTo) {
     if (width <= 0 || rangeRight - rangeLeft < width) {
         return std::nullopt;
     }
@@ -42,6 +43,9 @@ std::optional<int> findSlot(std::vector<Interval> occupied, int rangeLeft, int r
     // Always right-aligned: next to the app buttons / tray, as far as possible from what is on the left
     // (e.g. the weather text of the Widgets button, which UI Automation under-reports).
     for (const auto& g : gaps) {
+        if (stickTo && (*stickTo < g.left || *stickTo >= g.right)) {
+            continue;
+        }
         const bool touchesLeft = g.left == rangeLeft;
         int need = width + (touchesLeft ? 0 : margin) + margin; // no margin needed at the taskbar's left edge
         if (g.right - g.left >= need) {

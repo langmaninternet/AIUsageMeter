@@ -162,40 +162,25 @@ private:
         }
     }
 
-    // DisplayManager: the app is always visible in at least one place on the taskbar (docs/05-ui-widget.md).
-    // Meter failed to attach, is disabled, or the taskbar auto-hides → show the tray icon.
-    bool taskbarMeterVisible() const {
-        if (!m_cfg.display.taskbarMeter || !m_meter.shown()) {
-            return false;
-        }
-        APPBARDATA abd{sizeof abd};
-        return (SHAppBarMessage(ABM_GETSTATE, &abd) & ABS_AUTOHIDE) == 0;
-    }
-
-    void updateTray() {
-        bool wantTray = m_cfg.display.trayIcon == TrayMode::Always || !taskbarMeterVisible();
-        if (wantTray && !m_tray.added()) {
-            m_tray.add(m_host, WM_APP_TRAY);
-            if (m_hasSnapshot) {
-                m_tray.update(m_snap, nowSeconds());
-            }
-        } else if (!wantTray && m_tray.added()) {
-            m_tray.remove();
+    // The tray icon is always present: it is the one stable place to reach the app (docs/05-ui-widget.md).
+    // The taskbar meter is an extra surface shown on top of it whenever there is room.
+    void ensureTray() {
+        if (!m_tray.added() && m_tray.add(m_host, WM_APP_TRAY) && m_hasSnapshot) {
+            m_tray.update(m_snap, nowSeconds());
         }
     }
 
     void applyDisplay() {
         if (m_cfg.display.taskbarMeter && !m_meter.attached()) {
             if (m_meter.attach(m_instance, {.onClick = [this] { toggleWidget(); },
-                                            .onContextMenu = [this](POINT pt) { showMenu(pt); },
-                                            .onVisibilityChanged = [this] { updateTray(); }}) &&
+                                            .onContextMenu = [this](POINT pt) { showMenu(pt); }}) &&
                 m_hasSnapshot) {
                 m_meter.setSnapshot(m_snap);
             }
         } else if (!m_cfg.display.taskbarMeter && m_meter.attached()) {
             m_meter.detach();
         }
-        updateTray();
+        ensureTray();
         m_widget.show(m_cfg.display.desktopWidget);
     }
 
@@ -224,7 +209,7 @@ private:
         item(IdRefresh, L"Refresh");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         item(IdShowWidget, L"Show widget", m_cfg.display.desktopWidget);
-        item(IdTaskbarMeter, L"Show on taskbar", m_cfg.display.taskbarMeter);
+        item(IdTaskbarMeter, L"Show meter on taskbar", m_cfg.display.taskbarMeter);
         item(IdTopmost, L"Always on top", m_cfg.widget.alwaysOnTop);
         item(IdCompact, L"Compact", m_cfg.widget.compact);
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -333,7 +318,7 @@ private:
                 KillTimer(hwnd, kMinuteTimer);
                 m_widget.invalidate();
                 m_meter.refresh();
-                applyDisplay(); // re-attach the meter if lost, toggle the tray accordingly
+                applyDisplay(); // re-attach the meter / re-add the tray icon if lost
                 if (m_hasSnapshot) {
                     m_tray.update(m_snap, nowSeconds());
                 }

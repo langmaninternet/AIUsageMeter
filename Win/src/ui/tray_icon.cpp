@@ -78,31 +78,13 @@ void TrayIcon::remove() {
 void TrayIcon::update(const UsageSnapshot& snap, SysSeconds now) {
     // The window closest to its limit across all providers.
     std::optional<double> worst;
-    std::wstring tip;
     for (const auto& p : snap.providers) {
-        if (!p.installed) {
-            continue;
-        }
-        const UsageWindow* w = mostConstrained(p);
-        if (!tip.empty()) {
-            tip += L"\n";
-        }
-        tip += widen(displayName(p.id));
-        if (w) {
-            tip += L" " + widen(w->label) + L" " + widen(percentText(*w));
-            if (w->resetsAt) {
-                tip += L" · reset " + widen(localTime(*w->resetsAt, now));
-            }
-            if (w->usedPercent && (!worst || *w->usedPercent > *worst)) {
-                worst = *w->usedPercent;
-            }
-        } else if (p.lastError) {
-            tip += L": " + widen(errorText(*p.lastError, p.id));
+        const UsageWindow* w = p.installed ? mostConstrained(p) : nullptr;
+        if (w && w->usedPercent && (!worst || *w->usedPercent > *worst)) {
+            worst = *w->usedPercent;
         }
     }
-    if (tip.empty()) {
-        tip = L"AIUsageMeter";
-    }
+    const std::wstring tip = usageSummary(snap, now);
 
     int pctKey = worst ? static_cast<int>(std::lround(*worst)) : -1;
     bool dark = taskbarIsDark();

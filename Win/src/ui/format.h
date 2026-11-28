@@ -28,4 +28,8 @@ std::string compactNumber(long long n);
 
 std::wstring widen(const std::string& s);
 
+// Multi-line tooltip shared by the tray icon and the taskbar meter: one line per installed provider,
+// "Claude Code 5h 42% · reset 14:50" (or the error). "AIUsageMeter" when there is nothing to show.
+std::wstring usageSummary(const UsageSnapshot& snap, SysSeconds now);
+
 } // namespace aum::ui

@@ -4,14 +4,17 @@
 #include "ui/graphics.h"
 #include "util/slot.h"
 
+#include <CommCtrl.h>
 #include <UIAutomation.h>
 #include <shellapi.h>
 #include <windowsx.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
-#include <chrono>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -20,15 +23,25 @@ namespace aum::ui {
 namespace {
 
 constexpr wchar_t kClassName[] = L"AIUsageMeter.TaskbarMeter";
-constexpr float kPadX = 8;     // DIP
-constexpr float kDot = 7;      // colored dot diameter
-constexpr float kDotGap = 6;
+constexpr float kPadX = 8;          // DIP
+constexpr float kRing = 11;         // diameter of the per-line usage ring
+constexpr float kRingStroke = 1.75f;
+constexpr float kRingGap = 7;
 constexpr float kLineH = 16;
-constexpr float kCellGap = 5;  // between cells of a group
-constexpr float kGroupGap = 10; // between the 5h group and the week group
-constexpr float kMarginRight = 10; // gap to the tray area
-constexpr int kWidgetsMinWidth = 96;  // DIP reserved for the Widgets/weather button when pixels cannot be read
+constexpr float kCellGap = 5;       // between cells of a group
+constexpr float kGroupGap = 10;     // between the 5h group and the week group
+constexpr float kMarginRight = 10;  // gap to neighboring taskbar content
+constexpr float kButtonH = 40;      // height of a Windows 11 taskbar button (hover plate)
+constexpr float kFontSize = 12;     // same size as the taskbar clock
+constexpr int kWidgetsMinWidth = 96; // DIP reserved for the Widgets/weather button when pixels cannot be read
 constexpr int kPixelThreshold = 60;  // sum of RGB differences between neighbor pixels that counts as an edge
+constexpr UINT WM_APP_APPBAR = WM_APP + 10;
+
+constexpr UINT_PTR kRelayoutTimer = 1;     // after the taskbar button add/remove animation has finished
+constexpr UINT_PTR kRelayoutFastTimer = 2; // early pass so buttons do not sit on top of the meter for long
+constexpr UINT kRelayoutDelayMs = 1000;
+constexpr UINT kRelayoutFastDelayMs = 250;
+TaskbarMeter* g_meter = nullptr; // for the WinEvent callback (there is only one meter)
 
 bool taskbarIsDark() {
     DWORD value = 0;
@@ -38,6 +51,29 @@ bool taskbarIsDark() {
         return true;
     }
     return value == 0;
+}
+
+// The taskbar's own font: Segoe UI Variable on Windows 11, Segoe UI on older systems.
+const wchar_t* taskbarFont() {
+    static const wchar_t* font = [] {
+        ComPtr<IDWriteFontCollection> fonts;
+        UINT32 index = 0;
+        BOOL exists = FALSE;
+        if (SUCCEEDED(dwriteFactory()->GetSystemFontCollection(fonts.GetAddressOf())) && fonts) {
+            fonts->FindFamilyName(L"Segoe UI Variable Text", &index, &exists);
+        }
+        return exists ? L"Segoe UI Variable Text" : L"Segoe UI";
+    }();
+    return font;
+}
+
+// A full-screen app (game, video, presentation) is in front: the taskbar is covered, so the meter must not be.
+bool fullscreenAppRunning() {
+    QUERY_USER_NOTIFICATION_STATE state{};
+    if (FAILED(SHQueryUserNotificationState(&state))) {
+        return false;
+    }
+    return state == QUNS_BUSY || state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE;
 }
 
 wchar_t letterFor(ProviderId id) {
@@ -55,7 +91,7 @@ struct Line {
     std::wstring weekPct, weekReset;       // "Wk 35%", "Mon 14:00"
     std::wstring weekDay;                  // "Mon" (or the countdown when < 24h)
     std::wstring worstPct, worstReset;     // the window closest to its limit: "42%", "1:12"
-    std::optional<double> percent;         // worst percent (dot color, line order)
+    std::optional<double> percent;         // worst percent (ring, line order)
     bool estimated = false;
 };
 
@@ -63,6 +99,7 @@ struct Line {
 enum class Detail { Full, ShortWeekReset, NoWeekReset, Worst, WorstPercentOnly };
 constexpr Detail kDetails[] = {Detail::Full, Detail::ShortWeekReset, Detail::NoWeekReset, Detail::Worst,
                                Detail::WorstPercentOnly};
+constexpr int kDetailCount = static_cast<int>(std::size(kDetails));
 
 std::vector<std::wstring> cellsFor(const Line& l, Detail d) {
     switch (d) {
@@ -73,6 +110,14 @@ std::vector<std::wstring> cellsFor(const Line& l, Detail d) {
     case Detail::WorstPercentOnly: return {l.letter, l.worstPct};
     }
     return {l.letter};
+}
+
+bool isResetCell(Detail d, std::size_t c) {
+    switch (d) {
+    case Detail::Worst: return c == 2;
+    case Detail::WorstPercentOnly: return false;
+    default: return c == 2 || c == 4;
+    }
 }
 
 std::wstring resetText(const UsageWindow& w, SysSeconds now) {
@@ -131,12 +176,42 @@ std::vector<Line> buildLines(const UsageSnapshot& snap, SysSeconds now) {
     return lines;
 }
 
-constexpr UINT_PTR kRelayoutTimer = 1;
-constexpr UINT kRelayoutDelayMs = 1000; // wait for the taskbar button add/remove animation to finish
-TaskbarMeter* g_meter = nullptr;        // for the WinEvent callback (there is only one meter)
-
 SysSeconds nowSeconds() {
     return std::chrono::time_point_cast<std::chrono::seconds>(std::chrono::system_clock::now());
+}
+
+// Small usage ring (like the tray icon): faint full track + arc for the used share, clockwise from 12 o'clock.
+void drawRing(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, D2D1_POINT_2F c, float r,
+              std::optional<double> percent, D2D1_COLOR_F track, D2D1_COLOR_F fill) {
+    brush->SetColor(track);
+    rt->DrawEllipse(D2D1::Ellipse(c, r, r), brush, kRingStroke);
+    if (!percent || *percent <= 0) {
+        return;
+    }
+    brush->SetColor(fill);
+    const double p = std::min(*percent, 100.0);
+    if (p >= 99.5) {
+        rt->DrawEllipse(D2D1::Ellipse(c, r, r), brush, kRingStroke);
+        return;
+    }
+    const double angle = p / 100.0 * 2 * std::numbers::pi;
+    D2D1_POINT_2F start{c.x, c.y - r};
+    D2D1_POINT_2F end{c.x + r * static_cast<float>(std::sin(angle)), c.y - r * static_cast<float>(std::cos(angle))};
+    ComPtr<ID2D1PathGeometry> path;
+    ComPtr<ID2D1GeometrySink> sink;
+    if (FAILED(d2dFactory()->CreatePathGeometry(path.GetAddressOf())) || FAILED(path->Open(sink.GetAddressOf()))) {
+        return;
+    }
+    sink->BeginFigure(start, D2D1_FIGURE_BEGIN_HOLLOW);
+    sink->AddArc(D2D1::ArcSegment(end, D2D1::SizeF(r, r), 0, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                                  p > 50 ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL));
+    sink->EndFigure(D2D1_FIGURE_END_OPEN);
+    if (SUCCEEDED(sink->Close())) {
+        ComPtr<ID2D1StrokeStyle> style;
+        d2dFactory()->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND),
+                                        nullptr, 0, style.GetAddressOf());
+        rt->DrawGeometry(path.Get(), brush, kRingStroke, style.Get());
+    }
 }
 
 } // namespace
@@ -169,8 +244,8 @@ bool TaskbarMeter::attach(HINSTANCE instance, Callbacks cb) {
     RegisterClassExW(&wc);
 
     // Windows 11: the taskbar's XAML layer (DirectComposition) draws over every CHILD window of Shell_TrayWnd, so
-    // use a layered popup OWNED by the taskbar: an owned window always stays above its owner in z-order and
-    // is destroyed automatically when Explorer exits.
+    // use a layered popup OWNED by the taskbar: an owned window stays just above its owner in z-order (it follows
+    // the taskbar instead of floating over everything) and is destroyed automatically when Explorer exits.
     m_hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, kClassName,
                              L"AIUsageMeter", WS_POPUP, 0, 0, 1, 1, m_taskbar, nullptr, instance, this);
     if (!m_hwnd) {
@@ -178,11 +253,62 @@ bool TaskbarMeter::attach(HINSTANCE instance, Callbacks cb) {
         return false;
     }
     g_meter = this;
-    // Windows opening/closing change the taskbar buttons → recompute free space (debounced with a timer).
+
+    // An appbar with no reserved area: Explorer then tells us when a full-screen app opens/closes and when the
+    // taskbar's auto-hide state or position changes.
+    APPBARDATA abd{sizeof abd};
+    abd.hWnd = m_hwnd;
+    abd.uCallbackMessage = WM_APP_APPBAR;
+    m_appBar = SHAppBarMessage(ABM_NEW, &abd) != FALSE;
+
+    // Tooltip with the same details as the tray icon.
+    INITCOMMONCONTROLSEX icc{sizeof icc, ICC_WIN95_CLASSES};
+    InitCommonControlsEx(&icc);
+    m_tooltip = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, TOOLTIPS_CLASSW, nullptr,
+                                WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
+                                CW_USEDEFAULT, m_hwnd, nullptr, instance, nullptr);
+    if (m_tooltip) {
+        m_tipText = L"AIUsageMeter";
+        TTTOOLINFOW ti{sizeof ti};
+        ti.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+        ti.hwnd = m_hwnd;
+        ti.uId = reinterpret_cast<UINT_PTR>(m_hwnd);
+        ti.lpszText = m_tipText.data();
+        SendMessageW(m_tooltip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti));
+        SendMessageW(m_tooltip, TTM_SETMAXTIPWIDTH, 0, 600); // enables multi-line text
+    }
+
+    // Windows opening/closing change the taskbar buttons → recompute free space (debounced with timers).
     m_hook = SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, nullptr, &TaskbarMeter::winEventProc, 0, 0,
                              WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    // Explorer re-raises the taskbar when the foreground window changes (and when it is clicked); on recent
+    // Windows 11 builds that lifts it over its owned windows too, so put the meter back on top each time.
+    m_foregroundHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr,
+                                       &TaskbarMeter::foregroundProc, 0, 0,
+                                       WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    if (m_hasSnapshot) {
+        updateTooltip();
+    }
     relayout();
+    // Registering the appbar makes Explorer re-arrange the taskbar shortly after: lay out again once it settles.
+    SetTimer(m_hwnd, kRelayoutTimer, kRelayoutDelayMs, nullptr);
     return true;
+}
+
+void CALLBACK TaskbarMeter::foregroundProc(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD) {
+    if (g_meter) {
+        g_meter->raise();
+    }
+}
+
+void TaskbarMeter::raise() {
+    if (m_shown && m_hwnd && IsWindowVisible(m_hwnd)) {
+        if (fullscreenAppRunning()) { // ABN_FULLSCREENAPP may arrive after the foreground change
+            hide();                   // the next relayout (ABN or the minute timer) shows it again
+            return;
+        }
+        SetWindowPos(m_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
 }
 
 void CALLBACK TaskbarMeter::winEventProc(HWINEVENTHOOK, DWORD, HWND hwnd, LONG idObject, LONG idChild, DWORD, DWORD) {
@@ -192,6 +318,7 @@ void CALLBACK TaskbarMeter::winEventProc(HWINEVENTHOOK, DWORD, HWND hwnd, LONG i
     if (hwnd && IsWindow(hwnd) && GetAncestor(hwnd, GA_ROOT) != hwnd) {
         return; // only top-level windows matter
     }
+    SetTimer(g_meter->m_hwnd, kRelayoutFastTimer, kRelayoutFastDelayMs, nullptr);
     SetTimer(g_meter->m_hwnd, kRelayoutTimer, kRelayoutDelayMs, nullptr);
 }
 
@@ -265,8 +392,9 @@ bool TaskbarMeter::queryOccupied(const RECT& taskbar) {
 }
 
 // Rightmost column between the Widgets button and `scanRight` whose pixels differ from the taskbar background.
-// BitBlt without CAPTUREBLT does not capture layered windows, so the meter itself is never measured.
-// On failure, falls back to a fixed reserve.
+// The capture DOES include the meter itself (with DWM, layered windows are captured even without CAPTUREBLT),
+// so the meter's own columns are skipped; otherwise it would see itself, decide there is no room, hide, then find
+// room again on the next pass, and so on. On failure, falls back to a fixed reserve.
 int TaskbarMeter::measureContentRight(const RECT& widgets, int scanRight, const RECT& taskbar) {
     const int fallback = std::max<int>(widgets.right,
                                        widgets.left + MulDiv(kWidgetsMinWidth, static_cast<int>(GetDpiForWindow(m_taskbar)), 96));
@@ -301,8 +429,18 @@ int TaskbarMeter::measureContentRight(const RECT& widgets, int scanRight, const 
             };
             // Local contrast: the Mica background changes smoothly, text and icons have sharp edges.
             const int y0 = h / 6, y1 = h - h / 6; // skip the taskbar's top border and bottom indicators
+            int selfLeft = w, selfRight = w; // the meter's own columns, in capture coordinates
+            if (m_hwnd && IsWindowVisible(m_hwnd)) {
+                RECT self{};
+                GetWindowRect(m_hwnd, &self);
+                selfLeft = static_cast<int>(self.left) - left - 1;
+                selfRight = static_cast<int>(self.right) - left + 1;
+            }
             int last = -1;
             for (int x = 0; x + 1 < w; ++x) {
+                if (x >= selfLeft && x < selfRight) {
+                    continue;
+                }
                 for (int y = y0; y + 1 < y1; ++y) {
                     std::uint32_t c = px[y * w + x];
                     if (diff(c, px[y * w + x + 1]) > kPixelThreshold || diff(c, px[(y + 1) * w + x]) > kPixelThreshold) {
@@ -322,9 +460,6 @@ int TaskbarMeter::measureContentRight(const RECT& widgets, int scanRight, const 
 }
 
 void TaskbarMeter::relayout() {
-    if (m_hwnd) {
-        KillTimer(m_hwnd, kRelayoutTimer);
-    }
     if (!attached()) {
         return;
     }
@@ -334,20 +469,36 @@ void TaskbarMeter::relayout() {
     render();
 }
 
+void TaskbarMeter::unregisterAppBar() {
+    if (m_appBar && m_hwnd) {
+        APPBARDATA abd{sizeof abd};
+        abd.hWnd = m_hwnd;
+        SHAppBarMessage(ABM_REMOVE, &abd);
+    }
+    m_appBar = false;
+}
+
 void TaskbarMeter::detach() {
-    if (m_hook) {
-        UnhookWinEvent(m_hook);
-        m_hook = nullptr;
+    for (HWINEVENTHOOK* hook : {&m_hook, &m_foregroundHook}) {
+        if (*hook) {
+            UnhookWinEvent(*hook);
+            *hook = nullptr;
+        }
     }
     if (g_meter == this) {
         g_meter = nullptr;
     }
-    setShown(false);
+    m_shown = false;
+    m_center.reset();
     if (m_hwnd && IsWindow(m_hwnd)) {
-        DestroyWindow(m_hwnd);
+        unregisterAppBar();
+        DestroyWindow(m_hwnd); // also destroys the owned tooltip
     }
     m_hwnd = nullptr;
+    m_tooltip = nullptr;
     m_taskbar = nullptr;
+    m_appBar = false;
+    m_hover = m_pressed = false;
 }
 
 bool TaskbarMeter::attached() const {
@@ -358,37 +509,52 @@ void TaskbarMeter::setSnapshot(const UsageSnapshot& snap) {
     m_snap = snap;
     m_hasSnapshot = true;
     if (attached()) {
+        updateTooltip();
         render(); // text width may change; reuse measured button positions
     }
 }
 
 void TaskbarMeter::refresh() {
+    if (attached()) {
+        updateTooltip(); // countdowns in the text
+    }
     relayout();
 }
 
-void TaskbarMeter::setShown(bool shown) {
-    if (m_shown == shown) {
+void TaskbarMeter::updateTooltip() {
+    if (!m_tooltip) {
         return;
     }
-    m_shown = shown;
-    if (m_cb.onVisibilityChanged) {
-        m_cb.onVisibilityChanged();
+    std::wstring text = m_hasSnapshot ? usageSummary(m_snap, nowSeconds()) : std::wstring(L"AIUsageMeter");
+    if (text == m_tipText) {
+        return;
     }
+    m_tipText = std::move(text);
+    TTTOOLINFOW ti{sizeof ti};
+    ti.hwnd = m_hwnd;
+    ti.uId = reinterpret_cast<UINT_PTR>(m_hwnd);
+    ti.lpszText = m_tipText.data();
+    SendMessageW(m_tooltip, TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&ti));
 }
 
 void TaskbarMeter::hide() {
     if (m_hwnd) {
         ShowWindow(m_hwnd, SW_HIDE);
     }
-    setShown(false);
+    m_shown = false;
+    m_hover = m_pressed = false;
 }
 
 void TaskbarMeter::render() {
+    if (!attached()) {
+        return;
+    }
     const UINT dpi = GetDpiForWindow(m_taskbar);
     const float scale = static_cast<float>(dpi) / 96.0f;
-    // Auto-hide taskbar: the popup does not slide with it, so hide it (DisplayManager shows the tray icon).
+    // Auto-hide taskbar: the popup cannot slide with it, so hide it (the tray icon is always there).
+    // Full-screen app or hidden taskbar: the taskbar is not visible, so neither is the meter.
     APPBARDATA abd{sizeof abd};
-    if (SHAppBarMessage(ABM_GETSTATE, &abd) & ABS_AUTOHIDE) {
+    if ((SHAppBarMessage(ABM_GETSTATE, &abd) & ABS_AUTOHIDE) || m_fullscreen || fullscreenAppRunning() || !IsWindowVisible(m_taskbar)) {
         hide();
         return;
     }
@@ -413,20 +579,25 @@ void TaskbarMeter::render() {
         lines.resize(static_cast<std::size_t>(maxLines));
     }
 
-    ComPtr<IDWriteTextFormat> fmt;
-    dwriteFactory()->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL,
-                                      DWRITE_FONT_STRETCH_NORMAL, 12.0f, L"en-us", fmt.GetAddressOf());
-    if (!fmt) {
+    ComPtr<IDWriteTextFormat> fmt, fmtBold;
+    dwriteFactory()->CreateTextFormat(taskbarFont(), nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                                      DWRITE_FONT_STRETCH_NORMAL, kFontSize, L"en-us", fmt.GetAddressOf());
+    dwriteFactory()->CreateTextFormat(taskbarFont(), nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL,
+                                      DWRITE_FONT_STRETCH_NORMAL, kFontSize, L"en-us", fmtBold.GetAddressOf());
+    if (!fmt || !fmtBold) {
         return;
     }
-    fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-    auto measure = [&](const std::wstring& text) {
+    for (auto* f : {fmt.Get(), fmtBold.Get()}) {
+        f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        f->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    }
+    auto formatFor = [&](std::size_t col) { return col == 0 ? fmtBold.Get() : fmt.Get(); }; // provider letter: bold
+    auto measure = [&](const std::wstring& text, IDWriteTextFormat* f) {
         if (text.empty()) {
             return 0.0f;
         }
         ComPtr<IDWriteTextLayout> layout;
-        dwriteFactory()->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), fmt.Get(), 1000, 50,
+        dwriteFactory()->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), f, 1000, 50,
                                           layout.GetAddressOf());
         DWRITE_TEXT_METRICS m{};
         if (layout) {
@@ -450,10 +621,10 @@ void TaskbarMeter::render() {
                 lay.colW.resize(cells.size(), 0);
             }
             for (std::size_t c = 0; c < cells.size(); ++c) {
-                lay.colW[c] = std::max(lay.colW[c], measure(cells[c]));
+                lay.colW[c] = std::max(lay.colW[c], measure(cells[c], formatFor(c)));
             }
         }
-        float x = kPadX + kDot + kDotGap;
+        float x = kPadX + kRing + kRingGap;
         for (std::size_t c = 0; c < lay.colW.size(); ++c) {
             lay.colX.push_back(x);
             if (lay.colW[c] > 0) {
@@ -468,28 +639,45 @@ void TaskbarMeter::render() {
 
     const int h = tb.bottom - tb.top;
     const int margin = static_cast<int>(kMarginRight * scale);
+    const auto occupied = m_haveOccupied ? m_occupied : std::vector<slot::Interval>{};
     // The richest detail level that fits a gap between buttons (if UIA failed, only the tray area is known).
-    std::optional<int> slotX;
-    Layout lay;
-    int w = 0;
-    for (Detail d : kDetails) {
-        lay = layoutFor(d);
-        w = static_cast<int>(std::ceil(lay.widthDip * scale));
-        slotX = slot::findSlot(m_haveOccupied ? m_occupied : std::vector<slot::Interval>{}, static_cast<int>(tb.left),
-                               static_cast<int>(tray.left), w, margin);
-        if (slotX) {
-            break;
+    struct Choice {
+        int index = kDetailCount; // kDetailCount = nothing fits
+        int x = 0;
+        int w = 0;
+        Layout lay;
+    };
+    auto best = [&](std::optional<int> stickTo) {
+        Choice c;
+        for (int i = 0; i < kDetailCount; ++i) {
+            Layout lay = layoutFor(kDetails[i]);
+            int w = static_cast<int>(std::ceil(lay.widthDip * scale));
+            if (auto x = slot::findSlot(occupied, static_cast<int>(tb.left), static_cast<int>(tray.left), w, margin,
+                                        stickTo)) {
+                return Choice{i, *x, w, std::move(lay)};
+            }
+        }
+        return c;
+    };
+    // Stay in the current gap; move to another gap only when that shows more detail. This keeps the meter from
+    // jumping back and forth as windows open and close.
+    Choice choice = best(std::nullopt);
+    if (m_shown && m_center) {
+        Choice here = best(m_center);
+        if (here.index <= choice.index) {
+            choice = std::move(here);
         }
     }
-    if (!slotX || h <= 0) {
-        hide(); // no room → DisplayManager shows the tray icon
+    if (choice.index >= kDetailCount || h <= 0) {
+        hide(); // no room (the tray icon is always there)
         return;
     }
-    const int x = *slotX;
+    const int x = choice.x;
+    const int w = choice.w;
+    const Layout& lay = choice.lay;
     const float widthDip = lay.widthDip;
-    SetWindowPos(m_hwnd, HWND_TOPMOST, x, tb.top, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    setShown(true);
-
+    m_detailIndex = choice.index;
+    m_center = x + w / 2;
     // Draw into a premultiplied 32bpp DIB, then UpdateLayeredWindow (per-pixel alpha).
     BITMAPINFO bi{};
     bi.bmiHeader.biSize = sizeof bi.bmiHeader;
@@ -514,36 +702,47 @@ void TaskbarMeter::render() {
         rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         const bool dark = taskbarIsDark();
         const Theme theme = makeTheme(dark);
+        // Windows 11 taskbar text colors (TextFillColorPrimary / Secondary).
+        const D2D1_COLOR_F primary = dark ? D2D1::ColorF(1, 1, 1, 1.0f) : D2D1::ColorF(0, 0, 0, 0.894f);
+        const D2D1_COLOR_F secondary = dark ? D2D1::ColorF(1, 1, 1, 0.786f) : D2D1::ColorF(0, 0, 0, 0.62f);
         ComPtr<ID2D1SolidColorBrush> brush;
-        rt->CreateSolidColorBrush(theme.text, brush.GetAddressOf());
+        rt->CreateSolidColorBrush(primary, brush.GetAddressOf());
         rt->BeginDraw();
         // Alpha near but not 0 so the whole area takes clicks (pixels with alpha = 0 let clicks through).
         rt->Clear(D2D1::ColorF(0, 0, 0, 0.01f));
+        if (m_hover || m_pressed) {
+            // Same rounded plate as the taskbar buttons on hover/press.
+            const float inset = std::max(2.0f, (heightDip - kButtonH) / 2);
+            const auto plate = D2D1::RoundedRect(D2D1::RectF(0.5f, inset + 0.5f, widthDip - 0.5f, heightDip - inset - 0.5f),
+                                                 4, 4);
+            D2D1_COLOR_F fill = dark ? D2D1::ColorF(1, 1, 1, m_pressed ? 0.045f : 0.075f)
+                                     : D2D1::ColorF(1, 1, 1, m_pressed ? 0.45f : 0.7f);
+            D2D1_COLOR_F edge = dark ? D2D1::ColorF(1, 1, 1, 0.05f) : D2D1::ColorF(0, 0, 0, 0.06f);
+            brush->SetColor(fill);
+            rt->FillRoundedRectangle(plate, brush.Get());
+            brush->SetColor(edge);
+            rt->DrawRoundedRectangle(plate, brush.Get(), 1.0f);
+        }
         const float total = kLineH * static_cast<float>(lines.size());
         float y = (heightDip - total) / 2;
-        const D2D1_COLOR_F textColor = dark ? D2D1::ColorF(1, 1, 1, 0.95f) : D2D1::ColorF(0, 0, 0, 0.9f);
+        D2D1_COLOR_F track = primary;
+        track.a = dark ? 0.22f : 0.18f;
         for (const auto& l : lines) {
-            float cy = y + kLineH / 2;
-            D2D1_COLOR_F dot = l.percent ? levelColor(theme, *l.percent) : theme.idle;
+            const float cy = y + kLineH / 2;
+            D2D1_COLOR_F level = l.percent ? levelColor(theme, *l.percent) : theme.idle;
             if (l.estimated) {
-                dot.a = 0.6f;
+                level.a = 0.6f;
             }
-            brush->SetColor(dot);
-            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(kPadX + kDot / 2, cy), kDot / 2, kDot / 2), brush.Get());
+            drawRing(rt.Get(), brush.Get(), D2D1::Point2F(kPadX + kRing / 2, cy), kRing / 2 - kRingStroke / 2,
+                     l.percent, track, level);
             auto cells = cellsFor(l, lay.detail);
             for (std::size_t c = 0; c < cells.size() && c < lay.colX.size(); ++c) {
                 if (cells[c].empty()) {
                     continue;
                 }
-                // Reset times are secondary information: dimmer than the percentages.
-                bool isReset = (lay.detail == Detail::Worst && c == 2) ||
-                               (lay.detail != Detail::Worst && lay.detail != Detail::WorstPercentOnly && (c == 2 || c == 4));
-                D2D1_COLOR_F color = textColor;
-                if (isReset) {
-                    color.a *= 0.7f;
-                }
-                brush->SetColor(color);
-                rt->DrawTextW(cells[c].c_str(), static_cast<UINT32>(cells[c].size()), fmt.Get(),
+                // Reset times are secondary information.
+                brush->SetColor(isResetCell(lay.detail, c) ? secondary : primary);
+                rt->DrawTextW(cells[c].c_str(), static_cast<UINT32>(cells[c].size()), formatFor(c),
                               D2D1::RectF(lay.colX[c], y, widthDip, y + kLineH), brush.Get());
             }
             y += kLineH;
@@ -552,11 +751,20 @@ void TaskbarMeter::render() {
             rt.Reset();
         }
     }
+    // Position, size and content change in one UpdateLayeredWindow call, and the window is shown only after it
+    // has content. Showing a layered window before its first update leaves it invisible until it is moved again,
+    // which is why the meter used to appear and disappear seemingly at random.
     if (rt) {
         SIZE size{w, h};
         POINT src{0, 0};
+        POINT dst{x, static_cast<int>(tb.top)};
         BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
-        UpdateLayeredWindow(m_hwnd, screen, nullptr, &size, mem, &src, 0, &blend, ULW_ALPHA);
+        if (UpdateLayeredWindow(m_hwnd, screen, &dst, &size, mem, &src, 0, &blend, ULW_ALPHA)) {
+            // Topmost band, owned by the taskbar: above the taskbar, still below Start and the system flyouts.
+            // Re-asserted on every draw because Explorer can raise the taskbar over it (see foregroundProc).
+            SetWindowPos(m_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            m_shown = true;
+        }
     }
     SelectObject(mem, old);
     if (dib) {
@@ -578,11 +786,32 @@ LRESULT CALLBACK TaskbarMeter::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
     switch (msg) {
-    case WM_LBUTTONUP:
-        if (self->m_cb.onClick) {
+    case WM_MOUSEMOVE:
+        if (!self->m_hover) {
+            self->m_hover = true;
+            TRACKMOUSEEVENT tme{sizeof tme, TME_LEAVE, hwnd, 0};
+            TrackMouseEvent(&tme);
+            self->render();
+        }
+        return 0;
+    case WM_MOUSELEAVE:
+        self->m_hover = false;
+        self->m_pressed = false;
+        self->render();
+        return 0;
+    case WM_LBUTTONDOWN:
+        self->m_pressed = true;
+        self->render();
+        return 0;
+    case WM_LBUTTONUP: {
+        const bool click = self->m_pressed;
+        self->m_pressed = false;
+        self->render();
+        if (click && self->m_cb.onClick) {
             self->m_cb.onClick();
         }
         return 0;
+    }
     case WM_RBUTTONUP: {
         POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         ClientToScreen(hwnd, &pt);
@@ -593,15 +822,32 @@ LRESULT CALLBACK TaskbarMeter::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
     }
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
     case WM_TIMER:
-        if (wp == kRelayoutTimer) {
+        if (wp == kRelayoutTimer || wp == kRelayoutFastTimer) {
+            KillTimer(hwnd, wp);
             self->relayout();
         }
         return 0;
+    case WM_APP_APPBAR:
+        switch (wp) {
+        case ABN_FULLSCREENAPP:
+            self->m_fullscreen = lp != 0;
+            self->render();
+            break;
+        case ABN_STATECHANGE: // auto-hide toggled
+        case ABN_POSCHANGED:  // taskbar moved/resized
+            SetTimer(hwnd, kRelayoutFastTimer, kRelayoutFastDelayMs, nullptr);
+            break;
+        default: break;
+        }
+        return 0;
     case WM_NCDESTROY:
-        // Explorer exiting/restarting also destroys this child window.
+        // Explorer exiting/restarting destroys this owned window too.
         if (self->m_hwnd == hwnd) {
+            self->unregisterAppBar();
             self->m_hwnd = nullptr;
-            self->setShown(false);
+            self->m_tooltip = nullptr;
+            self->m_shown = false;
+            self->m_center.reset();
         }
         break;
     default: break;
