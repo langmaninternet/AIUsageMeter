@@ -93,8 +93,8 @@ struct IProvider {
 
 | Thư viện | Lý do | Ghi chú |
 |----------|-------|---------|
-| nlohmann/json hoặc glaze | Parse JSON/JSONL | Cần so sánh kích thước binary trước khi chọn |
-| Catch2 | Unit test | Chỉ dùng khi build test |
+| (không có) JSON lib | Tự viết `aum::json` tối giản | Xem [ADR 0002](adr/0002-json-test-cpp-standard.md) |
+| (không có) test framework | Harness tối giản `Win/tests/test.h` | Xem [ADR 0002](adr/0002-json-test-cpp-standard.md) |
 | (không có) HTTP lib | Dùng WinHTTP / NSURLSession / OkHttp qua `IHttpClient` | Giữ binary nhỏ, tự dùng TLS và proxy của hệ thống |
 
 ## Lưu trữ

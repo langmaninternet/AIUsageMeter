@@ -14,7 +14,7 @@
 ## Việc cần làm ngay (M0)
 
 - [ ] Chốt tên sản phẩm ([01-overview.md](01-overview.md#tên-sản-phẩm))
-- [ ] Kiểm chứng response của Claude OAuth usage endpoint và cấu trúc JSONL
-- [ ] Kiểm chứng event `token_count` / `rate_limits` của Codex
-- [ ] Kiểm chứng window 5h có làm tròn giờ bắt đầu hay không (Claude, Codex)
-- [ ] So sánh kích thước binary khi dùng nlohmann/json và glaze, rồi chọn một (ADR 0002)
+- [x] Kiểm chứng response của Claude OAuth usage endpoint và cấu trúc JSONL
+- [x] Kiểm chứng event `token_count` / `rate_limits` của Codex
+- [ ] Kiểm chứng window 5h có làm tròn giờ bắt đầu hay không (Codex: không thấy làm tròn; Claude: nghi làm tròn 10 phút, mới 1 mẫu, để calibration ở M3 xác nhận)
+- [x] Chọn thư viện JSON: tự viết, không dependency ([ADR 0002](adr/0002-json-test-cpp-standard.md))

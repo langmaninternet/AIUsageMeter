@@ -21,7 +21,7 @@ Hướng dẫn cho AI coding agent (Claude Code, Codex, Gemini CLI, Copilot…) 
 
 ```
 Win/       App Windows: Win32 + Direct2D, tray, Task Scheduler (ưu tiên làm đầu tiên)
-  src/core/  Logic C++20 không phụ thuộc OS (provider, model, scheduler, config)
+  src/core/  Logic C++ không phụ thuộc OS (provider, model, scheduler, config)
 Mac/       App macOS: menu bar + WidgetKit, dùng lại Win/src/core (sau)
 IOS/       Tính sau
 Android/   Tính sau
@@ -31,8 +31,8 @@ docs/      Tài liệu thiết kế, xem docs/README.md
 ## Nguyên tắc kỹ thuật
 
 - **Nhỏ gọn là yêu cầu chính.** Mục tiêu: file exe Windows < 2 MB, RAM lúc idle < 20 MB, CPU ~0% khi idle. Không dùng Qt/Electron/.NET. Mỗi dependency mới cần được nêu lý do trong docs.
-- **`Win/src/core/` là C++20 thuần, không gọi API của hệ điều hành** (không include `<windows.h>`), để Mac dùng lại được. Mọi thứ phụ thuộc OS (HTTP, đọc credential, liệt kê process, lập lịch, UI) đi qua interface khai báo trong `core/platform/`, hiện thực ở `Win/src/platform/`.
-- **Build:** CMake ≥ 3.25, vcpkg manifest mode. Trình biên dịch: MSVC (Win), Apple Clang (Mac).
+- **`Win/src/core/` là C++ chuẩn thuần, không gọi API của hệ điều hành** (không include `<windows.h>`), để Mac dùng lại được. Mọi thứ phụ thuộc OS (HTTP, đọc credential, liệt kê process, lập lịch, UI) đi qua interface khai báo trong `core/platform/`, hiện thực ở `Win/src/platform/`.
+- **Build:** CMake ≥ 3.25, vcpkg manifest mode (hiện chưa có dependency). Chuẩn **C++23** (để có `std::expected`, xem [ADR 0002](docs/adr/0002-json-test-cpp-standard.md)). Trình biên dịch: MSVC (Win), Apple Clang (Mac).
 - **iOS/Android:** để sau. Không thiết kế hay code cho hai nền tảng này khi chưa được yêu cầu.
 - **Style:** `.clang-format` (dựa trên LLVM, thụt lề 4 space, giới hạn 120 cột). Tên kiểu dùng `PascalCase`, hàm/biến `camelCase`, member `m_` + camelCase, hằng `kPascalCase`, namespace `aum`.
 - **Lỗi:** không dùng exception băng qua ranh giới module; trả về `std::expected<T, Error>`.

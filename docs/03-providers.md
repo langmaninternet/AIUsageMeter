@@ -6,8 +6,8 @@ Mỗi AI CLI là một `IProvider`. Bảng dưới tóm tắt các nguồn dữ 
 
 | Provider | Window giới hạn | Nguồn số liệu chính thức | Nguồn dự phòng | Prime được? |
 |----------|-----------------|--------------------------|----------------|-------------|
-| Claude Code | 5h (tính từ tin nhắn đầu), tuần, tuần theo model | OAuth usage endpoint | Tự tính từ `~/.claude/projects/**/*.jsonl` | ✅ `claude -p` |
-| Codex CLI | 5h (primary), tuần (secondary) | Sự kiện `rate_limits` trong session JSONL | — | ✅ `codex exec` |
+| Claude Code | 5h (tính từ tin nhắn đầu), tuần, tuần theo model | OAuth usage endpoint ✅ | Tự tính từ `~/.claude/projects/**/*.jsonl` | ✅ `claude -p` |
+| Codex CLI | 5h (primary), tuần (secondary) | Sự kiện `rate_limits` trong session JSONL ✅ | — | ✅ `codex exec` |
 | Gemini CLI | Theo ngày (reset giờ cố định) | ⚠️ cần xác minh | Đếm request trong log/telemetry local | ❌ không có lợi |
 | GitHub Copilot CLI | Theo tháng (premium requests) | ⚠️ cần xác minh (API GitHub) | — | ❌ không có lợi |
 
@@ -18,17 +18,21 @@ Mỗi AI CLI là một `IProvider`. Bảng dưới tóm tắt các nguồn dữ 
 **Phát hiện cài đặt:** có thư mục `~/.claude/` hoặc `claude` nằm trong PATH.
 
 **Credential (chỉ đọc):**
-- Windows/Linux: `~/.claude/.credentials.json`, trường `claudeAiOauth.accessToken`, `expiresAt`, `subscriptionType`.
+- Windows/Linux: `~/.claude/.credentials.json`, object `claudeAiOauth` gồm `accessToken`, `refreshToken`, `expiresAt` (**epoch mili giây**), `refreshTokenExpiresAt`, `scopes[]`, `subscriptionType` (ví dụ `pro`, `max`, `team`), `rateLimitTier`, `accountUuid`, `organizationUuid`. ✅ đã kiểm chứng (Win).
 - macOS: Keychain, service `Claude Code-credentials`. ⚠️ cần xác minh tên service.
 - Token hết hạn: **không tự refresh** (tránh ghi đè credential của CLI). Hiện trạng thái "Mở Claude Code để làm mới đăng nhập". Có thể xem xét lại sau.
 
-**Nguồn chính: OAuth usage endpoint** ⚠️ cần xác minh
-- `GET https://api.anthropic.com/api/oauth/usage`, header `Authorization: Bearer <token>`, `anthropic-beta: oauth-2025-04-20`.
-- Response dự kiến có `five_hour`, `seven_day`, `seven_day_opus`/`seven_day_sonnet`, mỗi trường gồm `utilization` (%) và `resets_at` (ISO 8601). Đây cũng là nguồn dữ liệu của lệnh `/usage` trong Claude Code.
+**Nguồn chính: OAuth usage endpoint** ✅ đã kiểm chứng
+- `GET https://api.anthropic.com/api/oauth/usage`, header `Authorization: Bearer <token>`, `anthropic-beta: oauth-2025-04-20`. Trả HTTP 200 + JSON.
+- Các trường dùng được: `five_hour`, `seven_day`, `seven_day_opus`, `seven_day_sonnet` (có thể `null`), mỗi trường là object `{ "utilization": 50.0, "resets_at": "2026-11-28T07:50:00.668350+00:00", … }`. `utilization` là % (0..100), `resets_at` là ISO 8601 có phần lẻ giây (micro giây) và offset.
+- Response còn nhiều trường khác (`extra_usage`, `limits[]`, `spend`, nhiều trường mã nội bộ luôn `null`). Parser **chỉ đọc 4 trường trên, bỏ qua mọi trường lạ**, trường `null` coi như window không áp dụng.
+- `limits[]` (`kind`: `session`/`weekly_all`, `percent`, `resets_at`, `is_active`) là bản trùng lặp dạng mảng; chưa dùng.
 - Poll tối đa 1 lần/phút để tránh bị rate limit.
 
 **Nguồn dự phòng: JSONL local** (không cần mạng, độ tin cậy `Estimated`)
-- `~/.claude/projects/<project-slug>/<session-id>.jsonl`: mỗi dòng là một event; message của assistant có `timestamp` và `message.usage` (`input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`).
+- `~/.claude/projects/<project-slug>/<session-id>.jsonl` (và `…/<session-id>/subagents/*.jsonl`): mỗi dòng là một event; dòng có `"type":"assistant"` có `timestamp` (ISO 8601, UTC, mili giây), `message.id`, `message.model` và `message.usage` (`input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`). ✅
+- **Một message được ghi thành nhiều dòng** (mỗi content block một dòng, cùng `message.id`, cùng `usage`). Khi cộng token phải **dedup theo `message.id`**.
+- JSONL chỉ thấy hoạt động **trên máy này**; quota 5h còn bị tiêu bởi claude.ai web/app và máy khác, nên số tự tính luôn chỉ là ước tính.
 - Tái dựng window 5h: sắp xếp event theo thời gian; window mới bắt đầu ở event đầu tiên sau khi window trước hết hạn. ⚠️ Cần xác minh giờ bắt đầu có bị làm tròn xuống đầu giờ hay không.
 - Không suy ra được % chính xác vì không biết hạn mức tuyệt đối của gói. Chỉ hiển thị token đã dùng và giờ reset ước tính.
 - Đọc tăng dần: lưu offset của từng file, chỉ đọc phần mới thêm.
@@ -41,9 +45,12 @@ Mỗi AI CLI là một `IProvider`. Bảng dưới tóm tắt các nguồn dữ 
 
 **Phát hiện cài đặt:** có thư mục `~/.codex/` (hoặc `$CODEX_HOME`).
 
-**Nguồn chính: session JSONL** ⚠️ cần xác minh
-- `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`. Event `token_count` chứa `rate_limits.primary` / `rate_limits.secondary`, mỗi cái có `used_percent`, `window_minutes`, `resets_in_seconds` (hoặc `resets_at`).
-- Lấy event `token_count` mới nhất trên toàn bộ session. `resetsAt = timestamp_event + resets_in_seconds`.
+**Nguồn chính: session JSONL** ✅ đã kiểm chứng
+- `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`. Dòng `{"timestamp": "...Z", "type": "event_msg", "payload": {"type": "token_count", "info": {...}, "rate_limits": {...}}}`.
+- `rate_limits` = `{ "limit_id": "codex", "primary": {...}, "secondary": {...}, "plan_type": "plus", "credits": {...}, … }`. `primary`/`secondary` = `{ "used_percent": 64.0, "window_minutes": 300, "resets_at": 1795854778 }` với `resets_at` là **epoch giây** (bản cũ hơn có thể dùng `resets_in_seconds`, parser hỗ trợ cả hai: `resetsAt = timestamp_event + resets_in_seconds`).
+- **Có event `limit_id` khác `"codex"`** (ví dụ `"premium"`) với `primary`/`secondary` = `null`. Chỉ nhận event có `limit_id == "codex"` (hoặc thiếu `limit_id`) và `primary` khác `null`.
+- Phân loại window theo `window_minutes` (300 → 5h, 10080 → tuần), không theo tên `primary`/`secondary`.
+- Lấy event hợp lệ có `timestamp` mới nhất trong các file session gần đây (theo mtime). Không cần đọc toàn bộ lịch sử.
 - Số liệu chỉ mới bằng lần cuối Codex chạy. UI hiện "cập nhật X phút trước". Nếu `resetsAt` đã qua thì coi window đã reset (0%).
 
 **Prime:** `codex exec "hi"` với model/reasoning effort thấp nhất. ⚠️ Cần xác minh cờ chọn model.
@@ -67,4 +74,5 @@ Mỗi AI CLI là một `IProvider`. Bảng dưới tóm tắt các nguồn dữ 
 
 | Provider | Phiên bản CLI | Ngày | Ghi chú |
 |----------|---------------|------|---------|
-| _(chưa có)_ | | | |
+| Claude Code | 2.1.332 (Win, VS Code extension) | 2026-11-28 | Credential file, OAuth usage endpoint, JSONL assistant event. Giờ reset quan sát `07:50:00` chẵn: nghi làm tròn giờ bắt đầu window xuống 10 phút, **mới 1 mẫu**, để calibration xác nhận |
+| Codex CLI | 0.171.0-alpha.13.2 (Win) | 2026-11-28 | `token_count.rate_limits`; `resets_at` epoch giây, không thấy làm tròn (giá trị lệch ±1 giây giữa các event) |
