@@ -1,6 +1,6 @@
 #pragma once
 
-// Taskbar mini meter (docs/05-ui-widget.md#windows-taskbar-và-widgets-board): a layered popup owned by
+// Taskbar mini meter (docs/05-ui-widget.md#windows-taskbar-and-widgets-board): a layered popup owned by
 // Shell_TrayWnd, placed just left of the system tray area. It relies on Explorer's internal window structure, so
 // it may break after a Windows update; if attaching fails, the app shows the tray icon (DisplayManager).
 
@@ -49,6 +49,7 @@ private:
     static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     static void CALLBACK winEventProc(HWINEVENTHOOK, DWORD, HWND hwnd, LONG idObject, LONG idChild, DWORD, DWORD);
     bool queryOccupied(const RECT& taskbar);
+    int measureContentRight(const RECT& widgets, int scanRight, const RECT& taskbar);
     void relayout();
     void render(); // draw using measured button positions (no UIA calls)
     void setShown(bool shown);

@@ -113,6 +113,14 @@ The weather tile at the left corner of the Windows 11 taskbar is **the Widgets B
 - Notifications use the `Shell_NotifyIcon` balloon (`NIF_INFO`, which Windows 10/11 shows as a toast). WinRT `ToastNotificationManager` is not used yet because it needs an AppUserModelID + shortcut/package identity; we will switch once the sparse package exists (M2.5).
 - Notification rules live in `core/usage/alerts` (unit-tested): no alert the first time a window is seen; crossing several thresholds at once alerts only the highest one; a `resets_at` shift of under 2 minutes is not treated as a reset.
 - **Taskbar mini meter on Windows 11** (verified 2026-11-28): a **child** window of `Shell_TrayWnd` cannot be shown, because the taskbar's XAML (DirectComposition) layer draws over every child window. The meter is therefore a **layered popup owned by `Shell_TrayWnd`** (owner): an owned window always stays above its owner and is destroyed automatically when Explorer exits; it is drawn with `UpdateLayeredWindow` (per-pixel alpha).
-- The rects of `ReBarWindow32`/`MSTaskSwWClass` **do not reflect the app-button area** on Windows 11. The meter measures the actual positions of the buttons (Widgets, Start, Search, apps) via **UI Automation**, then picks a free slot (`core/util/slot`): it prefers the gap next to the system tray, otherwise another gap that is wide enough (e.g. on the left, after the Widgets button). If no room is left, the meter hides and the tray icon shows.
+- The rects of `ReBarWindow32`/`MSTaskSwWClass` **do not reflect the app-button area** on Windows 11. The meter measures the actual positions of the buttons (Widgets, Start, Search, apps) via **UI Automation**, then picks a free slot (`core/util/slot`): it prefers the gap next to the system tray, otherwise the rightmost gap that is wide enough (e.g. on the left, next to Start), always right-aligned in the gap. If no room is left, the meter hides and the tray icon shows.
+- The weather text next to the Widgets button is drawn **outside** the button's UIA rect. Its real extent is measured from the screen pixels between the Widgets button and the next button (`BitBlt` without `CAPTUREBLT`, so the meter's own layered window is not captured), by looking for sharp local contrast (the Mica background changes smoothly). If the capture fails, 96 DIP are reserved instead.
+- **Adaptive detail**: the meter picks the richest layout that fits the chosen gap, one line per provider, columns aligned across lines:
+  1. `C  5h 42% 1:12  Wk 35% Mon 14:00`
+  2. `C  5h 42% 1:12  Wk 35% Mon`
+  3. `C  5h 42% 1:12  Wk 35%`
+  4. `C 42% · 1:12` (the window closest to its limit; countdown only within 24h)
+  5. `C 42%`
+  Reset times are drawn dimmer than percentages.
 - Re-measure when a top-level window is shown/hidden/destroyed (`SetWinEventHook`, 1s debounce) and every minute. Auto-hiding taskbar: the meter hides, the tray icon shows.
 - Settings: currently a right-click menu (Show widget, Always on top, Compact, Start with Windows, Open config folder). The full Settings window comes with the schedule UI in M3.

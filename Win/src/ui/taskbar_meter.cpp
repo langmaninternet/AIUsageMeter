@@ -9,6 +9,8 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <cstdint>
+#include <cstdlib>
 #include <chrono>
 #include <string>
 #include <vector>
@@ -22,8 +24,11 @@ constexpr float kPadX = 8;     // DIP
 constexpr float kDot = 7;      // colored dot diameter
 constexpr float kDotGap = 6;
 constexpr float kLineH = 16;
+constexpr float kCellGap = 5;  // between cells of a group
+constexpr float kGroupGap = 10; // between the 5h group and the week group
 constexpr float kMarginRight = 10; // gap to the tray area
-constexpr int kWidgetsMinWidth = 96;  // DIP reserved for the Widgets/weather button
+constexpr int kWidgetsMinWidth = 96;  // DIP reserved for the Widgets/weather button when pixels cannot be read
+constexpr int kPixelThreshold = 60;  // sum of RGB differences between neighbor pixels that counts as an edge
 
 bool taskbarIsDark() {
     DWORD value = 0;
@@ -43,11 +48,39 @@ wchar_t letterFor(ProviderId id) {
     return L'?';
 }
 
+// One provider per line, split into cells so columns line up across the two lines.
 struct Line {
-    std::wstring text;
-    std::optional<double> percent;
+    std::wstring letter;
+    std::wstring sessionPct, sessionReset; // "5h 42%", "1:12"
+    std::wstring weekPct, weekReset;       // "Wk 35%", "Mon 14:00"
+    std::wstring weekDay;                  // "Mon" (or the countdown when < 24h)
+    std::wstring worstPct, worstReset;     // the window closest to its limit: "42%", "1:12"
+    std::optional<double> percent;         // worst percent (dot color, line order)
     bool estimated = false;
 };
+
+// Detail levels, richest first; the richest one that fits the free space on the taskbar is used.
+enum class Detail { Full, ShortWeekReset, NoWeekReset, Worst, WorstPercentOnly };
+constexpr Detail kDetails[] = {Detail::Full, Detail::ShortWeekReset, Detail::NoWeekReset, Detail::Worst,
+                               Detail::WorstPercentOnly};
+
+std::vector<std::wstring> cellsFor(const Line& l, Detail d) {
+    switch (d) {
+    case Detail::Full: return {l.letter, l.sessionPct, l.sessionReset, l.weekPct, l.weekReset};
+    case Detail::ShortWeekReset: return {l.letter, l.sessionPct, l.sessionReset, l.weekPct, l.weekDay};
+    case Detail::NoWeekReset: return {l.letter, l.sessionPct, l.sessionReset, l.weekPct};
+    case Detail::Worst: return {l.letter, l.worstPct, l.worstReset};
+    case Detail::WorstPercentOnly: return {l.letter, l.worstPct};
+    }
+    return {l.letter};
+}
+
+std::wstring resetText(const UsageWindow& w, SysSeconds now) {
+    if (!w.resetsAt) {
+        return {};
+    }
+    return widen(*w.resetsAt - now <= std::chrono::hours(24) ? countdown(*w.resetsAt, now) : localTime(*w.resetsAt, now));
+}
 
 std::vector<Line> buildLines(const UsageSnapshot& snap, SysSeconds now) {
     std::vector<Line> lines;
@@ -56,19 +89,40 @@ std::vector<Line> buildLines(const UsageSnapshot& snap, SysSeconds now) {
             continue;
         }
         Line l;
-        const UsageWindow* w = mostConstrained(p);
-        std::wstring s(1, letterFor(p.id));
-        if (w) {
-            s += L" " + widen(percentText(*w));
+        l.letter = std::wstring(1, letterFor(p.id));
+        const UsageWindow* session = nullptr;
+        const UsageWindow* week = nullptr;
+        for (const auto& w : p.windows) {
+            if (!session && w.kind == WindowKind::Session5h) {
+                session = &w;
+            }
+            if (!week && w.kind == WindowKind::Weekly) {
+                week = &w;
+            }
+        }
+        if (session) {
+            l.sessionPct = widen(session->label) + L" " + widen(percentText(*session));
+            l.sessionReset = resetText(*session, now);
+        }
+        if (week) {
+            l.weekPct = L"Wk " + widen(percentText(*week));
+            l.weekReset = resetText(*week, now);
+            l.weekDay = l.weekReset.substr(0, l.weekReset.find(L' ')); // "Mon 14:00" → "Mon"; "1:12" stays
+        }
+        if (const UsageWindow* w = mostConstrained(p)) {
+            l.worstPct = widen(percentText(*w));
             if (w->resetsAt && *w->resetsAt - now <= std::chrono::hours(24)) {
-                s += L" · " + widen(countdown(*w->resetsAt, now));
+                l.worstReset = widen(countdown(*w->resetsAt, now));
             }
             l.percent = w->usedPercent;
             l.estimated = w->confidence == Confidence::Estimated;
         } else {
-            s += L" —";
+            l.worstPct = L"—";
         }
-        l.text = std::move(s);
+        if (!session && !week) { // no 5h/week windows: the full levels fall back to the worst window
+            l.sessionPct = l.worstPct;
+            l.sessionReset = l.worstReset;
+        }
         lines.push_back(std::move(l));
     }
     // Prefer the provider closest to its limit when there is room for only one line.
@@ -170,18 +224,17 @@ bool TaskbarMeter::queryOccupied(const RECT& taskbar) {
     found->get_Length(&n);
     const int tbWidth = taskbar.right - taskbar.left;
     m_occupied.clear();
-    const int widgetsMin = MulDiv(kWidgetsMinWidth, static_cast<int>(GetDpiForWindow(m_taskbar)), 96);
+    std::optional<RECT> widgets;
     for (int i = 0; i < n; ++i) {
         ComPtr<IUIAutomationElement> e;
         RECT r{};
         if (FAILED(found->GetElement(i, e.GetAddressOf())) || FAILED(e->get_CurrentBoundingRectangle(&r))) {
             continue;
         }
-        // The weather text next to the Widgets button is not in its UIA rect: reserve a minimum width.
         BSTR automationId = nullptr;
         if (SUCCEEDED(e->get_CurrentAutomationId(&automationId)) && automationId) {
             if (wcscmp(automationId, L"WidgetsButton") == 0) {
-                r.right = std::max<LONG>(r.right, r.left + widgetsMin);
+                widgets = r;
             }
             SysFreeString(automationId);
         }
@@ -192,7 +245,80 @@ bool TaskbarMeter::queryOccupied(const RECT& taskbar) {
         }
         m_occupied.push_back({r.left, r.right});
     }
+    // The weather text next to the Widgets button is drawn outside its UIA rect: measure it from the pixels.
+    if (widgets) {
+        int scanRight = static_cast<int>(taskbar.right);
+        if (HWND trayWnd = FindWindowExW(m_taskbar, nullptr, L"TrayNotifyWnd", nullptr)) {
+            RECT tray{};
+            GetWindowRect(trayWnd, &tray);
+            scanRight = std::min(scanRight, static_cast<int>(tray.left));
+        }
+        for (const auto& iv : m_occupied) {
+            if (iv.left >= widgets->right) {
+                scanRight = std::min(scanRight, iv.left);
+            }
+        }
+        int contentRight = measureContentRight(*widgets, scanRight, taskbar);
+        m_occupied.push_back({static_cast<int>(widgets->left), contentRight});
+    }
     return true;
+}
+
+// Rightmost column between the Widgets button and `scanRight` whose pixels differ from the taskbar background.
+// BitBlt without CAPTUREBLT does not capture layered windows, so the meter itself is never measured.
+// On failure, falls back to a fixed reserve.
+int TaskbarMeter::measureContentRight(const RECT& widgets, int scanRight, const RECT& taskbar) {
+    const int fallback = std::max<int>(widgets.right,
+                                       widgets.left + MulDiv(kWidgetsMinWidth, static_cast<int>(GetDpiForWindow(m_taskbar)), 96));
+    const int left = widgets.right;
+    const int w = scanRight - left;
+    const int h = taskbar.bottom - taskbar.top;
+    if (w < 16 || h <= 0) {
+        return std::min(fallback, std::max(left, scanRight));
+    }
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+    bi.bmiHeader.biWidth = w;
+    bi.bmiHeader.biHeight = -h;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    HDC screen = GetDC(nullptr);
+    HDC mem = CreateCompatibleDC(screen);
+    void* bits = nullptr;
+    HBITMAP dib = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    int result = fallback;
+    if (dib) {
+        HGDIOBJ old = SelectObject(mem, dib);
+        if (BitBlt(mem, 0, 0, w, h, screen, left, taskbar.top, SRCCOPY)) {
+            const auto* px = static_cast<const std::uint32_t*>(bits);
+            auto diff = [](std::uint32_t a, std::uint32_t b) {
+                int d = 0;
+                for (int shift = 0; shift < 24; shift += 8) {
+                    d += std::abs(static_cast<int>((a >> shift) & 0xFF) - static_cast<int>((b >> shift) & 0xFF));
+                }
+                return d;
+            };
+            // Local contrast: the Mica background changes smoothly, text and icons have sharp edges.
+            const int y0 = h / 6, y1 = h - h / 6; // skip the taskbar's top border and bottom indicators
+            int last = -1;
+            for (int x = 0; x + 1 < w; ++x) {
+                for (int y = y0; y + 1 < y1; ++y) {
+                    std::uint32_t c = px[y * w + x];
+                    if (diff(c, px[y * w + x + 1]) > kPixelThreshold || diff(c, px[(y + 1) * w + x]) > kPixelThreshold) {
+                        last = x + 1;
+                        break;
+                    }
+                }
+            }
+            result = last < 0 ? static_cast<int>(widgets.right) : left + last + 1;
+        }
+        SelectObject(mem, old);
+        DeleteObject(dib);
+    }
+    DeleteDC(mem);
+    ReleaseDC(nullptr, screen);
+    return result;
 }
 
 void TaskbarMeter::relayout() {
@@ -277,9 +403,11 @@ void TaskbarMeter::render() {
 
     const float heightDip = static_cast<float>(tb.bottom - tb.top) / scale;
     const int maxLines = heightDip >= 2 * kLineH + 8 ? 2 : 1;
-    auto lines = m_hasSnapshot ? buildLines(m_snap, nowSeconds()) : std::vector<Line>{{L"…", std::nullopt, false}};
+    auto lines = m_hasSnapshot ? buildLines(m_snap, nowSeconds()) : std::vector<Line>{};
     if (lines.empty()) {
-        lines.push_back({L"—", std::nullopt, false});
+        Line placeholder;
+        placeholder.letter = m_hasSnapshot ? L"—" : L"…";
+        lines.push_back(placeholder);
     }
     if (static_cast<int>(lines.size()) > maxLines) {
         lines.resize(static_cast<std::size_t>(maxLines));
@@ -293,29 +421,72 @@ void TaskbarMeter::render() {
     }
     fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-    float textW = 0;
-    for (const auto& l : lines) {
+    auto measure = [&](const std::wstring& text) {
+        if (text.empty()) {
+            return 0.0f;
+        }
         ComPtr<IDWriteTextLayout> layout;
-        dwriteFactory()->CreateTextLayout(l.text.c_str(), static_cast<UINT32>(l.text.size()), fmt.Get(), 500, 50,
+        dwriteFactory()->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), fmt.Get(), 1000, 50,
                                           layout.GetAddressOf());
         DWRITE_TEXT_METRICS m{};
         if (layout) {
             layout->GetMetrics(&m);
         }
-        textW = std::max(textW, m.widthIncludingTrailingWhitespace);
-    }
-    const float widthDip = kPadX * 2 + kDot + kDotGap + std::ceil(textW);
-    const int w = static_cast<int>(std::ceil(widthDip * scale));
+        return std::ceil(m.widthIncludingTrailingWhitespace);
+    };
+
+    // Column layout for a detail level: width of each column (max over lines) and its x offset.
+    struct Layout {
+        Detail detail = Detail::Full;
+        std::vector<float> colX, colW;
+        float widthDip = 0;
+    };
+    auto layoutFor = [&](Detail d) {
+        Layout lay;
+        lay.detail = d;
+        for (const auto& l : lines) {
+            auto cells = cellsFor(l, d);
+            if (lay.colW.size() < cells.size()) {
+                lay.colW.resize(cells.size(), 0);
+            }
+            for (std::size_t c = 0; c < cells.size(); ++c) {
+                lay.colW[c] = std::max(lay.colW[c], measure(cells[c]));
+            }
+        }
+        float x = kPadX + kDot + kDotGap;
+        for (std::size_t c = 0; c < lay.colW.size(); ++c) {
+            lay.colX.push_back(x);
+            if (lay.colW[c] > 0) {
+                // Wider gap between the 5h group and the week group (column 3 starts the week group).
+                float gap = (c + 1 == 3) ? kGroupGap : kCellGap;
+                x += lay.colW[c] + (c + 1 < lay.colW.size() ? gap : 0);
+            }
+        }
+        lay.widthDip = x + kPadX;
+        return lay;
+    };
+
     const int h = tb.bottom - tb.top;
     const int margin = static_cast<int>(kMarginRight * scale);
-    // Find a gap between buttons; if UIA fails, assume only the tray area is known.
-    std::optional<int> slotX = slot::findSlot(m_haveOccupied ? m_occupied : std::vector<slot::Interval>{},
-                                              static_cast<int>(tb.left), static_cast<int>(tray.left), w, margin);
+    // The richest detail level that fits a gap between buttons (if UIA failed, only the tray area is known).
+    std::optional<int> slotX;
+    Layout lay;
+    int w = 0;
+    for (Detail d : kDetails) {
+        lay = layoutFor(d);
+        w = static_cast<int>(std::ceil(lay.widthDip * scale));
+        slotX = slot::findSlot(m_haveOccupied ? m_occupied : std::vector<slot::Interval>{}, static_cast<int>(tb.left),
+                               static_cast<int>(tray.left), w, margin);
+        if (slotX) {
+            break;
+        }
+    }
     if (!slotX || h <= 0) {
         hide(); // no room → DisplayManager shows the tray icon
         return;
     }
     const int x = *slotX;
+    const float widthDip = lay.widthDip;
     SetWindowPos(m_hwnd, HWND_TOPMOST, x, tb.top, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     setShown(true);
 
@@ -359,10 +530,22 @@ void TaskbarMeter::render() {
             }
             brush->SetColor(dot);
             rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(kPadX + kDot / 2, cy), kDot / 2, kDot / 2), brush.Get());
-            brush->SetColor(textColor);
-            const float tx = kPadX + kDot + kDotGap;
-            rt->DrawTextW(l.text.c_str(), static_cast<UINT32>(l.text.size()), fmt.Get(),
-                          D2D1::RectF(tx, y, widthDip, y + kLineH), brush.Get());
+            auto cells = cellsFor(l, lay.detail);
+            for (std::size_t c = 0; c < cells.size() && c < lay.colX.size(); ++c) {
+                if (cells[c].empty()) {
+                    continue;
+                }
+                // Reset times are secondary information: dimmer than the percentages.
+                bool isReset = (lay.detail == Detail::Worst && c == 2) ||
+                               (lay.detail != Detail::Worst && lay.detail != Detail::WorstPercentOnly && (c == 2 || c == 4));
+                D2D1_COLOR_F color = textColor;
+                if (isReset) {
+                    color.a *= 0.7f;
+                }
+                brush->SetColor(color);
+                rt->DrawTextW(cells[c].c_str(), static_cast<UINT32>(cells[c].size()), fmt.Get(),
+                              D2D1::RectF(lay.colX[c], y, widthDip, y + kLineH), brush.Get());
+            }
             y += kLineH;
         }
         if (FAILED(rt->EndDraw())) {
