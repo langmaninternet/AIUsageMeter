@@ -1,6 +1,7 @@
 #include "app/status_cli.h"
 
 #include "model/snapshot_json.h"
+#include "ui/format.h"
 #include "util/time.h"
 
 #include <windows.h>
@@ -44,24 +45,6 @@ void write(HANDLE h, const std::string& s) {
     }
 }
 
-// "14:50" nếu trong 24h tới, "T2 14:00" (thứ + giờ) nếu xa hơn.
-std::string localTime(SysSeconds t, SysSeconds now) {
-    static const char* kDays[] = {"CN", "T2", "T3", "T4", "T5", "T6", "T7"};
-    auto local = std::chrono::current_zone()->to_local(t);
-    auto days = std::chrono::floor<std::chrono::days>(local);
-    std::chrono::hh_mm_ss hms{local - days};
-    char buf[32];
-    if (t - now > std::chrono::hours(24)) {
-        std::chrono::weekday wd{days};
-        std::snprintf(buf, sizeof buf, "%s %02d:%02d", kDays[wd.c_encoding()], static_cast<int>(hms.hours().count()),
-                      static_cast<int>(hms.minutes().count()));
-    } else {
-        std::snprintf(buf, sizeof buf, "%02d:%02d", static_cast<int>(hms.hours().count()),
-                      static_cast<int>(hms.minutes().count()));
-    }
-    return buf;
-}
-
 // Đệm theo số ký tự Unicode (printf %-Ns đếm byte nên lệch với chữ có dấu).
 std::string pad(const std::string& s, std::size_t width) {
     std::size_t chars = 0;
@@ -92,7 +75,7 @@ std::string formatText(const UsageSnapshot& snap) {
             std::string reset;
             if (w.resetsAt) {
                 reset = "reset in " + timeutil::formatCountdown(*w.resetsAt - snap.takenAt) + " (" +
-                        localTime(*w.resetsAt, snap.takenAt) + ")";
+                        ui::localTime(*w.resetsAt, snap.takenAt) + ")";
             }
             out += "    " + pad(w.label, 14) + " " + est + pad(pct, 5) + " " + reset;
             if (w.tokens) {

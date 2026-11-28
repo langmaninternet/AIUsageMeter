@@ -11,9 +11,13 @@ add_executable(aum WIN32
     app/main.cpp
     app/status_cli.cpp
     ui/app_ui.cpp
+    ui/format.cpp
+    ui/graphics.cpp
+    ui/widget_window.cpp
+    ui/tray_icon.cpp
     app/aum.rc
 )
-target_link_libraries(aum PRIVATE aum_platform)
+target_link_libraries(aum PRIVATE aum_platform d2d1 dwrite windowscodecs dwmapi)
 if(MSVC)
     # Manifest tự viết trong aum.rc (Per-Monitor V2 DPI, UTF-8 code page, common controls v6).
     target_link_options(aum PRIVATE /MANIFEST:NO)

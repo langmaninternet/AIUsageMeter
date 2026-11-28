@@ -10,6 +10,7 @@ add_library(aum_core STATIC
     providers/codex/codex_parse.cpp
     providers/codex/codex_provider.cpp
     usage/usage_service.cpp
+    usage/alerts.cpp
     config/config.cpp
 )
 

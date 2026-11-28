@@ -7,7 +7,7 @@ src/core/       Logic C++ chuẩn, không phụ thuộc OS: model, providers, us
                 Không include <windows.h>, để Mac dùng lại được sau này.
 src/platform/   Hiện thực interface cho Windows: WinHTTP, process scanner (Toolhelp), credential file, known folders
 src/app/        main (wWinMain), --status, manifest/resource
-src/ui/         Widget, tray (M2)
+src/ui/         Widget desktop (Direct2D), tray icon động, menu, thông báo
 tests/          Unit test cho src/core, fixture giả trong tests/fixtures/
 scripts/        build.ps1
 ```

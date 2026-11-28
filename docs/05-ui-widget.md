@@ -105,3 +105,11 @@ Hệ quả cho code:
 - Direct2D + DirectWrite, chỉ vẽ lại khi snapshot đổi hoặc khi đồng hồ đếm ngược đổi phút. Không dùng timer 60fps.
 - Theo theme sáng/tối của hệ thống và DPI theo từng màn hình (Per-Monitor V2).
 - Lưu vị trí, kích thước, chế độ ghim vào config.
+
+## Ghi chú hiện thực (M2)
+
+- Widget desktop dùng `ID2D1HwndRenderTarget` loại **software**: widget chỉ vẽ lại mỗi phút nên CPU không đáng kể, và tránh nạp driver GPU (đo trên máy Intel: render phần cứng làm working set tăng ~70 MB do DLL driver). Private working set đo được ~7 MB.
+- Toàn bộ widget là vùng kéo (`HTCAPTION`); chuột phải mở menu. Vị trí lưu vào `config.json` khi thả chuột. Vị trí mặc định neo góc dưới phải vùng làm việc.
+- Thông báo dùng balloon của `Shell_NotifyIcon` (`NIF_INFO`, Windows 10/11 hiển thị thành toast). Chưa dùng WinRT `ToastNotificationManager` vì cần AppUserModelID + shortcut/package identity; sẽ chuyển khi có sparse package (M2.5).
+- Quy tắc thông báo nằm ở `core/usage/alerts` (có unit test): lần đầu thấy một window thì không báo; vượt nhiều ngưỡng cùng lúc chỉ báo ngưỡng cao nhất; `resets_at` lệch dưới 2 phút không coi là reset.
+- Settings: hiện là menu chuột phải (Hiện widget, Luôn nằm trên, Thu gọn, Khởi động cùng Windows, Mở thư mục cấu hình). Cửa sổ Settings đầy đủ làm cùng UI lịch ở M3.
