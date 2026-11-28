@@ -1,8 +1,8 @@
 #pragma once
 
-// Taskbar mini meter (docs/05-ui-widget.md#windows-taskbar-và-widgets-board): popup layered do
-// Shell_TrayWnd sở hữu, đặt ngay bên trái vùng khay hệ thống. Dựa vào cấu trúc cửa sổ nội bộ của Explorer nên
-// có thể hỏng sau bản cập nhật Windows; khi gắn thất bại, app tự hiện tray icon (DisplayManager).
+// Taskbar mini meter (docs/05-ui-widget.md#windows-taskbar-và-widgets-board): a layered popup owned by
+// Shell_TrayWnd, placed just left of the system tray area. It relies on Explorer's internal window structure, so
+// it may break after a Windows update; if attaching fails, the app shows the tray icon (DisplayManager).
 
 #include "model/types.h"
 #include "ui/graphics.h"
@@ -21,7 +21,7 @@ public:
     struct Callbacks {
         std::function<void()> onClick;
         std::function<void(POINT screen)> onContextMenu;
-        std::function<void()> onVisibilityChanged; // meter hiện/ẩn (ví dụ hết chỗ trên taskbar)
+        std::function<void()> onVisibilityChanged; // meter shown/hidden (e.g. no room left on the taskbar)
     };
 
     ~TaskbarMeter();
@@ -29,10 +29,10 @@ public:
     bool attach(HINSTANCE instance, Callbacks cb);
     void detach();
     bool attached() const;
-    bool shown() const { return m_shown && attached(); } // đang thật sự hiện trên taskbar
+    bool shown() const { return m_shown && attached(); } // actually visible on the taskbar
 
     void setSnapshot(const UsageSnapshot& snap);
-    void refresh(); // đo lại các nút trên taskbar, chọn chỗ trống và vẽ lại
+    void refresh(); // re-measure taskbar buttons, pick a free slot and redraw
 
 private:
     HWND m_hwnd = nullptr;
@@ -50,7 +50,7 @@ private:
     static void CALLBACK winEventProc(HWINEVENTHOOK, DWORD, HWND hwnd, LONG idObject, LONG idChild, DWORD, DWORD);
     bool queryOccupied(const RECT& taskbar);
     void relayout();
-    void render(); // vẽ với các vị trí nút đã đo (không gọi UIA)
+    void render(); // draw using measured button positions (no UIA calls)
     void setShown(bool shown);
     void hide();
 };

@@ -481,7 +481,7 @@ Value& Value::push(Value v) {
 }
 
 Result<Value> parse(std::string_view text) {
-    // Bỏ BOM UTF-8 nếu có.
+    // Skip a UTF-8 BOM if present.
     if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF && static_cast<unsigned char>(text[1]) == 0xBB &&
         static_cast<unsigned char>(text[2]) == 0xBF) {
         text.remove_prefix(3);

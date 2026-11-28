@@ -1,7 +1,7 @@
 #pragma once
 
-// Widget desktop: cửa sổ borderless bo góc, vẽ bằng Direct2D (docs/05-ui-widget.md#bố-cục-widget).
-// Chỉ vẽ lại khi snapshot đổi hoặc mỗi phút (đồng hồ đếm ngược), không có vòng lặp vẽ liên tục.
+// Desktop widget: borderless rounded window, drawn with Direct2D (docs/05-ui-widget.md#bố-cục-widget).
+// Redraws only when the snapshot changes or each minute (countdown); no continuous render loop.
 
 #include "config/config.h"
 #include "model/types.h"
@@ -41,7 +41,7 @@ private:
     UsageSnapshot m_snap;
     bool m_hasSnapshot = false;
     bool m_compact = false;
-    bool m_anchorBottom = true; // vị trí mặc định: neo đáy để khi đổi chiều cao vẫn nằm sát taskbar
+    bool m_anchorBottom = true; // default: anchored at the bottom so it stays by the taskbar when the height changes
     UINT m_dpi = 96;
     Theme m_theme;
 

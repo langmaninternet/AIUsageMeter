@@ -1,6 +1,6 @@
 #pragma once
 
-// Tìm chỗ trống trên một dải 1 chiều (dùng để đặt taskbar mini meter vào khoảng trống giữa các nút).
+// Find free space on a 1-D range (used to place the taskbar mini meter in a gap between buttons).
 
 #include <optional>
 #include <vector>
@@ -9,12 +9,12 @@ namespace aum::slot {
 
 struct Interval {
     int left = 0;
-    int right = 0; // không bao gồm
+    int right = 0; // exclusive
 };
 
-// occupied: các vùng đã có nội dung (có thể chồng nhau, chưa sắp xếp).
-// Dải khả dụng [rangeLeft, rangeRight). Trả về tọa độ trái của chỗ đặt (rộng `width`, cách nội dung `margin`).
-// Ưu tiên khe sát mép phải (cạnh khay hệ thống, căn phải); không đủ thì khe đủ rộng gần mép phải nhất (căn trái).
+// occupied: spans that already have content (may overlap, unsorted).
+// Usable range [rangeLeft, rangeRight). Returns the left coordinate of the slot (`width` wide, `margin` from content).
+// Prefers the gap at the right edge (by the system tray); else the rightmost gap that fits. Always right-aligned.
 std::optional<int> findSlot(std::vector<Interval> occupied, int rangeLeft, int rangeRight, int width, int margin);
 
 } // namespace aum::slot

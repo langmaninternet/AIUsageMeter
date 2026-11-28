@@ -7,7 +7,7 @@
 
 namespace aum::ui {
 
-// Chạy app widget (message loop). Trả exit code.
+// Runs the widget app (message loop). Returns the exit code.
 int runApp(HINSTANCE instance, UsageService& service, IEnvironment& env);
 
 } // namespace aum::ui

@@ -17,7 +17,7 @@ TEST_CASE("config: round trip") {
     Config c;
     c.codexEnabled = false;
     c.display.trayIcon = TrayMode::Always;
-    c.widget.x = -120; // màn hình bên trái có tọa độ âm
+    c.widget.x = -120; // a monitor on the left has negative coordinates
     c.widget.y = 40;
     c.widget.compact = true;
     auto back = configFromJson(toJson(c));

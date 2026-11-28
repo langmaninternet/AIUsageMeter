@@ -16,7 +16,7 @@ namespace {
 
 constexpr UINT kIconId = 1;
 
-// Taskbar dùng theme "system" (SystemUsesLightTheme), có thể khác theme của app.
+// The taskbar uses the "system" theme (SystemUsesLightTheme), which may differ from the app theme.
 bool taskbarIsDark() {
     DWORD value = 0;
     DWORD size = sizeof value;
@@ -76,7 +76,7 @@ void TrayIcon::remove() {
 }
 
 void TrayIcon::update(const UsageSnapshot& snap, SysSeconds now) {
-    // Window gần giới hạn nhất trên tất cả provider.
+    // The window closest to its limit across all providers.
     std::optional<double> worst;
     std::wstring tip;
     for (const auto& p : snap.providers) {
@@ -176,7 +176,7 @@ HICON TrayIcon::renderIcon(std::optional<double> percent, UINT size, bool darkTa
     rt->CreateSolidColorBrush(theme.track, brush.GetAddressOf());
     rt->BeginDraw();
     rt->Clear(D2D1::ColorF(0, 0, 0, 0));
-    // Vòng nền
+    // Background ring
     D2D1_COLOR_F track = darkTaskbar ? D2D1::ColorF(1, 1, 1, 0.28f) : D2D1::ColorF(0, 0, 0, 0.22f);
     brush->SetColor(track);
     rt->DrawEllipse(D2D1::Ellipse(c, radius, radius), brush.Get(), stroke);
@@ -187,7 +187,7 @@ HICON TrayIcon::renderIcon(std::optional<double> percent, UINT size, bool darkTa
         if (pct >= 99.5) {
             rt->DrawEllipse(D2D1::Ellipse(c, radius, radius), brush.Get(), stroke);
         } else if (pct > 0.5) {
-            // Cung từ 12 giờ, theo chiều kim đồng hồ.
+            // Arc from 12 o'clock, clockwise.
             double angle = pct / 100.0 * 2 * std::numbers::pi;
             ComPtr<ID2D1PathGeometry> path;
             d2dFactory()->CreatePathGeometry(path.GetAddressOf());
@@ -207,7 +207,7 @@ HICON TrayIcon::renderIcon(std::optional<double> percent, UINT size, bool darkTa
             d2dFactory()->CreateStrokeStyle(sp, nullptr, 0, style.GetAddressOf());
             rt->DrawGeometry(path.Get(), brush.Get(), stroke, style.Get());
         }
-        // Chấm giữa khi gần chạm giới hạn, để nhìn thấy ngay cả ở icon 16px.
+        // Center dot when near the limit, visible even on a 16px icon.
         if (pct > 90) {
             rt->FillEllipse(D2D1::Ellipse(c, s * 0.14f, s * 0.14f), brush.Get());
         }
@@ -216,7 +216,7 @@ HICON TrayIcon::renderIcon(std::optional<double> percent, UINT size, bool darkTa
         return nullptr;
     }
 
-    // WIC (premultiplied) → DIB 32bpp (alpha thẳng) → HICON.
+    // WIC (premultiplied) → 32bpp DIB (straight alpha) → HICON.
     std::vector<BYTE> px(static_cast<std::size_t>(size) * size * 4);
     bitmap->CopyPixels(nullptr, size * 4, static_cast<UINT>(px.size()), px.data());
     for (std::size_t i = 0; i < px.size(); i += 4) {
@@ -246,7 +246,7 @@ HICON TrayIcon::renderIcon(std::optional<double> percent, UINT size, bool darkTa
         return nullptr;
     }
     memcpy(bits, px.data(), px.size());
-    // Mask 1bpp toàn 0 (các dòng căn theo WORD); với icon 32bpp có alpha, mask chỉ dùng làm dự phòng.
+    // All-zero 1bpp mask (rows WORD-aligned); for a 32bpp icon with alpha, the mask is only a fallback.
     std::vector<BYTE> maskBits(static_cast<std::size_t>((size + 15) / 16 * 2) * size, 0);
     HBITMAP mask = CreateBitmap(static_cast<int>(size), static_cast<int>(size), 1, 1, maskBits.data());
     ICONINFO ii{TRUE, 0, 0, mask, color};

@@ -1,6 +1,6 @@
 #pragma once
 
-// config.json (Win: %APPDATA%\AIUsageMeter\config.json). Phần "schedule" sẽ thêm ở M3 (docs/04-scheduler.md).
+// config.json (Win: %APPDATA%\AIUsageMeter\config.json). The "schedule" section comes in M3 (docs/04-scheduler.md).
 
 #include "model/error.h"
 #include "util/json.h"
@@ -21,7 +21,7 @@ struct DisplayConfig {
 };
 
 struct WidgetConfig {
-    std::optional<int> x, y; // vị trí (pixel màn hình); trống = góc dưới phải
+    std::optional<int> x, y; // position (screen pixels); empty = bottom-right corner
     bool alwaysOnTop = false;
     bool compact = false;
 };
@@ -37,7 +37,7 @@ struct Config {
 Config configFromJson(const json::Value& v);
 json::Value toJson(const Config& c);
 
-// File không tồn tại → Config mặc định. File hỏng → lỗi Parse (caller dùng mặc định và không ghi đè file).
+// Missing file → default Config. Corrupt file → Parse error (caller uses defaults and does not overwrite the file).
 Result<Config> loadConfig(const std::filesystem::path& file);
 Result<void> saveConfig(const std::filesystem::path& file, const Config& c);
 

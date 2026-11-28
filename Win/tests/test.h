@@ -1,6 +1,6 @@
 #pragma once
 
-// Test harness tối giản (ADR 0002): TEST_CASE, CHECK, REQUIRE.
+// Minimal test harness (ADR 0002): TEST_CASE, CHECK, REQUIRE.
 
 #include <cstdio>
 #include <functional>

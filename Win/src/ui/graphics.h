@@ -1,6 +1,6 @@
 #pragma once
 
-// Factory Direct2D/DirectWrite/WIC dùng chung và bảng màu theo theme hệ thống.
+// Shared Direct2D/DirectWrite/WIC factories and a palette that follows the system theme.
 
 #include <d2d1.h>
 #include <dwrite.h>
@@ -25,7 +25,7 @@ struct Theme {
     D2D1_COLOR_F normal;  // < 70%
     D2D1_COLOR_F warning; // 70–90%
     D2D1_COLOR_F danger;  // > 90%
-    D2D1_COLOR_F running; // chấm xanh: CLI đang chạy
+    D2D1_COLOR_F running; // green dot: CLI is running
     D2D1_COLOR_F idle;
     D2D1_COLOR_F separator;
 };
@@ -33,7 +33,7 @@ struct Theme {
 bool systemUsesDarkTheme();
 Theme makeTheme(bool dark);
 
-// Màu thanh theo mức dùng (docs/05-ui-widget.md: <70 trung tính, 70–90 vàng, >90 đỏ).
+// Bar color by usage (docs/05-ui-widget.md: <70 neutral, 70–90 yellow, >90 red).
 D2D1_COLOR_F levelColor(const Theme& t, double percent);
 
 } // namespace aum::ui

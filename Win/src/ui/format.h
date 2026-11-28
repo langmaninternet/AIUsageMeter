@@ -1,6 +1,6 @@
 #pragma once
 
-// Định dạng hiển thị (tầng UI: đổi sang giờ địa phương ở đây, docs AGENTS.md#nguyên-tắc-kỹ-thuật).
+// Display formatting (UI layer: conversion to local time happens here, docs AGENTS.md#nguyên-tắc-kỹ-thuật).
 
 #include "model/types.h"
 
@@ -8,19 +8,19 @@
 
 namespace aum::ui {
 
-// "14:50" nếu trong 24h tới, "T2 14:00" nếu xa hơn.
+// "14:50" if within the next 24h, "Mon 14:00" if further out.
 std::string localTime(SysSeconds t, SysSeconds now);
 
 // "1:42" / "2d 3h"
 std::string countdown(SysSeconds resetsAt, SysSeconds now);
 
-// "68%", "~18%" (ước tính), "—" (không rõ)
+// "68%", "~18%" (estimated), "—" (unknown)
 std::string percentText(const UsageWindow& w);
 
-// "1m", "12m", "3h" — tuổi của số liệu
+// "1m", "12m", "3h" — age of the data
 std::string ageText(SysSeconds dataAsOf, SysSeconds now);
 
-// Câu giải thích lỗi ngắn bằng tiếng Việt cho người dùng.
+// Short user-facing explanation of an error.
 std::string errorText(const Error& e, ProviderId id);
 
 // "1.2M", "850k", "920"

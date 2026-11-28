@@ -1,6 +1,6 @@
 #pragma once
 
-// Hiện thực platform service của core/ cho Windows.
+// Windows implementation of the core/ platform services.
 
 #include "platform/platform.h"
 
@@ -16,7 +16,7 @@ private:
     void* m_session = nullptr; // HINTERNET
 };
 
-// Đọc credential từ file. CHỈ ĐỌC.
+// Reads credentials from a file. READ ONLY.
 class WinCredentialStore final : public ICredentialStore {
 public:
     explicit WinCredentialStore(const IEnvironment& env) : m_env(env) {}

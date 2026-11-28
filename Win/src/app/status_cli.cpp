@@ -14,8 +14,8 @@ namespace aum::app {
 
 namespace {
 
-// exe là GUI subsystem: nếu stdout đã được chuyển hướng (pipe/file) thì ghi vào đó,
-// nếu không thì gắn vào console của tiến trình cha.
+// The exe uses the GUI subsystem: if stdout is redirected (pipe/file), write there,
+// otherwise attach to the parent process's console.
 HANDLE outputHandle() {
     HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
     if (h && h != INVALID_HANDLE_VALUE && GetFileType(h) != FILE_TYPE_UNKNOWN) {
@@ -33,7 +33,7 @@ void write(HANDLE h, const std::string& s) {
     }
     DWORD mode = 0;
     if (GetConsoleMode(h, &mode)) {
-        // Console: dùng WriteConsoleW để tiếng Việt hiển thị đúng bất kể code page.
+        // Console: use WriteConsoleW so non-ASCII text displays correctly regardless of code page.
         int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
         std::wstring w(static_cast<std::size_t>(n), L'\0');
         MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
@@ -45,7 +45,7 @@ void write(HANDLE h, const std::string& s) {
     }
 }
 
-// Đệm theo số ký tự Unicode (printf %-Ns đếm byte nên lệch với chữ có dấu).
+// Pad by Unicode character count (printf %-Ns counts bytes, which misaligns non-ASCII text).
 std::string pad(const std::string& s, std::size_t width) {
     std::size_t chars = 0;
     for (unsigned char c : s) {

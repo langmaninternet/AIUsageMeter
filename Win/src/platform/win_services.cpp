@@ -44,7 +44,7 @@ std::wstring imagePath(HANDLE process) {
     return {};
 }
 
-// Command line của process khác qua NtQueryInformationProcess(ProcessCommandLineInformation), Win 8.1+.
+// Command line of another process via NtQueryInformationProcess(ProcessCommandLineInformation), Win 8.1+.
 std::wstring commandLine(HANDLE process) {
     using NtQip = LONG(NTAPI*)(HANDLE, ULONG, PVOID, ULONG, PULONG);
     static auto fn = reinterpret_cast<NtQip>(

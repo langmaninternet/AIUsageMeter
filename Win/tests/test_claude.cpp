@@ -78,7 +78,7 @@ TEST_CASE("claude: JSONL lines") {
         }
         return true;
     });
-    REQUIRE(events.size() == 4); // 2 dòng cùng msg_fake_01 + 2 message khác; dòng user và dòng hỏng bị bỏ
+    REQUIRE(events.size() == 4); // 2 lines with the same msg_fake_01 + 2 other messages; user and broken lines skipped
     CHECK(events[0].messageId == "msg_fake_01");
     CHECK(events[0].tokens == 1130);
 }
@@ -91,7 +91,7 @@ TEST_CASE("claude: estimate session window with dedup") {
         }
         return true;
     });
-    // 05:00: window 03:00:10 → 08:00:10, gồm msg_01 (đếm 1 lần) + msg_02.
+    // 05:00: window 03:00:10 → 08:00:10, includes msg_01 (counted once) + msg_02.
     auto est = claude::estimateSessionWindow(events, at("2026-11-28T05:00:00Z"));
     REQUIRE(est.windowEnd.has_value());
     CHECK(timeutil::formatIso8601(*est.windowStart) == "2026-11-28T03:00:10Z");
@@ -99,17 +99,17 @@ TEST_CASE("claude: estimate session window with dedup") {
     CHECK(est.tokens == 1140);
     CHECK(est.messages == 2);
 
-    // 09:00: event 08:10 mở window mới 08:10 → 13:10.
+    // 09:00: event at 08:10 opens a new window 08:10 → 13:10.
     auto est2 = claude::estimateSessionWindow(events, at("2026-11-28T09:00:00Z"));
     REQUIRE(est2.windowEnd.has_value());
     CHECK(timeutil::formatIso8601(*est2.windowStart) == "2026-11-28T08:10:00Z");
     CHECK(est2.tokens == 10);
 
-    // 08:05: window cũ đã hết, chưa có event mới → không có window.
+    // 08:05: old window has ended, no new event yet → no window.
     auto gap = claude::estimateSessionWindow(events, at("2026-11-28T08:05:00Z"));
     CHECK(!gap.windowEnd.has_value());
 
-    // Làm tròn 10 phút: 03:00:10 → 03:00:00.
+    // Rounded to 10 minutes: 03:00:10 → 03:00:00.
     auto rounded = claude::estimateSessionWindow(events, at("2026-11-28T05:00:00Z"), 300, 10);
     CHECK(timeutil::formatIso8601(*rounded.windowStart) == "2026-11-28T03:00:00Z");
 }

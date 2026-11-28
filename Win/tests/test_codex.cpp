@@ -25,7 +25,7 @@ std::vector<codex::RateLimitEvent> loadEvents() {
 
 TEST_CASE("codex: parse token_count events, skip non-codex limit_id") {
     auto events = loadEvents();
-    REQUIRE(events.size() == 2); // event "premium" với primary null bị bỏ
+    REQUIRE(events.size() == 2); // the "premium" event with a null primary is skipped
     const auto& last = events.back();
     CHECK(timeutil::formatIso8601(last.timestamp) == "2026-11-28T03:54:13Z");
     CHECK(last.planType == "plus");
@@ -55,7 +55,7 @@ TEST_CASE("codex: expired window counts as reset") {
     CHECK(w[0].usedPercent == 0.0);
     CHECK(!w[0].resetsAt.has_value());
     CHECK(w[0].confidence == Confidence::Estimated);
-    CHECK(w[1].usedPercent == 75.0); // tuần vẫn còn hiệu lực
+    CHECK(w[1].usedPercent == 75.0); // the weekly window is still valid
 }
 
 TEST_CASE("codex: legacy resets_in_seconds") {

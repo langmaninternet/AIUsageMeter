@@ -19,10 +19,11 @@ namespace {
 
 constexpr wchar_t kClassName[] = L"AIUsageMeter.TaskbarMeter";
 constexpr float kPadX = 8;     // DIP
-constexpr float kDot = 7;      // đường kính chấm màu
+constexpr float kDot = 7;      // colored dot diameter
 constexpr float kDotGap = 6;
 constexpr float kLineH = 16;
-constexpr float kMarginRight = 10; // khoảng cách tới vùng khay
+constexpr float kMarginRight = 10; // gap to the tray area
+constexpr int kWidgetsMinWidth = 96;  // DIP reserved for the Widgets/weather button
 
 bool taskbarIsDark() {
     DWORD value = 0;
@@ -70,15 +71,15 @@ std::vector<Line> buildLines(const UsageSnapshot& snap, SysSeconds now) {
         l.text = std::move(s);
         lines.push_back(std::move(l));
     }
-    // Ưu tiên provider gần giới hạn nhất khi chỉ đủ chỗ cho một dòng.
+    // Prefer the provider closest to its limit when there is room for only one line.
     std::stable_sort(lines.begin(), lines.end(),
                      [](const Line& a, const Line& b) { return a.percent.value_or(-1) > b.percent.value_or(-1); });
     return lines;
 }
 
 constexpr UINT_PTR kRelayoutTimer = 1;
-constexpr UINT kRelayoutDelayMs = 1000; // chờ hiệu ứng thêm/bớt nút trên taskbar xong
-TaskbarMeter* g_meter = nullptr;        // cho WinEvent callback (chỉ có một meter)
+constexpr UINT kRelayoutDelayMs = 1000; // wait for the taskbar button add/remove animation to finish
+TaskbarMeter* g_meter = nullptr;        // for the WinEvent callback (there is only one meter)
 
 SysSeconds nowSeconds() {
     return std::chrono::time_point_cast<std::chrono::seconds>(std::chrono::system_clock::now());
@@ -100,10 +101,10 @@ bool TaskbarMeter::attach(HINSTANCE instance, Callbacks cb) {
     RECT tb{};
     GetWindowRect(m_taskbar, &tb);
     if (tb.right - tb.left < tb.bottom - tb.top) {
-        return false; // taskbar dọc (Windows 10): chưa hỗ trợ
+        return false; // vertical taskbar (Windows 10): not supported yet
     }
     if (!FindWindowExW(m_taskbar, nullptr, L"TrayNotifyWnd", nullptr)) {
-        return false; // cấu trúc Explorer đã đổi
+        return false; // Explorer's window structure has changed
     }
 
     WNDCLASSEXW wc{sizeof wc};
@@ -113,9 +114,9 @@ bool TaskbarMeter::attach(HINSTANCE instance, Callbacks cb) {
     wc.lpszClassName = kClassName;
     RegisterClassExW(&wc);
 
-    // Windows 11: lớp XAML (DirectComposition) của taskbar vẽ đè lên mọi cửa sổ CON của Shell_TrayWnd, nên
-    // dùng popup layered được taskbar SỞ HỮU (owner): owned window luôn nằm trên owner trong z-order và
-    // tự bị hủy khi Explorer tắt.
+    // Windows 11: the taskbar's XAML layer (DirectComposition) draws over every CHILD window of Shell_TrayWnd, so
+    // use a layered popup OWNED by the taskbar: an owned window always stays above its owner in z-order and
+    // is destroyed automatically when Explorer exits.
     m_hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, kClassName,
                              L"AIUsageMeter", WS_POPUP, 0, 0, 1, 1, m_taskbar, nullptr, instance, this);
     if (!m_hwnd) {
@@ -123,7 +124,7 @@ bool TaskbarMeter::attach(HINSTANCE instance, Callbacks cb) {
         return false;
     }
     g_meter = this;
-    // Cửa sổ mở/đóng làm số nút trên taskbar đổi → tính lại chỗ trống (debounce bằng timer).
+    // Windows opening/closing change the taskbar buttons → recompute free space (debounced with a timer).
     m_hook = SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, nullptr, &TaskbarMeter::winEventProc, 0, 0,
                              WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
     relayout();
@@ -135,13 +136,13 @@ void CALLBACK TaskbarMeter::winEventProc(HWINEVENTHOOK, DWORD, HWND hwnd, LONG i
         return;
     }
     if (hwnd && IsWindow(hwnd) && GetAncestor(hwnd, GA_ROOT) != hwnd) {
-        return; // chỉ quan tâm cửa sổ top-level
+        return; // only top-level windows matter
     }
     SetTimer(g_meter->m_hwnd, kRelayoutTimer, kRelayoutDelayMs, nullptr);
 }
 
-// Vị trí thật của các nút trên taskbar (Widgets, Start, Search, ứng dụng…) qua UI Automation.
-// Trên Windows 11, rect của ReBarWindow32/MSTaskSwWClass không phản ánh vùng nút do XAML vẽ.
+// Actual positions of the taskbar buttons (Widgets, Start, Search, apps…) via UI Automation.
+// On Windows 11, the ReBarWindow32/MSTaskSwWClass rects do not reflect the XAML-drawn button area.
 bool TaskbarMeter::queryOccupied(const RECT& taskbar) {
     if (!m_uia && FAILED(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER,
                                           IID_PPV_ARGS(m_uia.GetAddressOf())))) {
@@ -169,13 +170,22 @@ bool TaskbarMeter::queryOccupied(const RECT& taskbar) {
     found->get_Length(&n);
     const int tbWidth = taskbar.right - taskbar.left;
     m_occupied.clear();
+    const int widgetsMin = MulDiv(kWidgetsMinWidth, static_cast<int>(GetDpiForWindow(m_taskbar)), 96);
     for (int i = 0; i < n; ++i) {
         ComPtr<IUIAutomationElement> e;
         RECT r{};
         if (FAILED(found->GetElement(i, e.GetAddressOf())) || FAILED(e->get_CurrentBoundingRectangle(&r))) {
             continue;
         }
-        // Bỏ phần tử rỗng, nằm ngoài taskbar, hoặc phủ gần hết taskbar (khung chứa).
+        // The weather text next to the Widgets button is not in its UIA rect: reserve a minimum width.
+        BSTR automationId = nullptr;
+        if (SUCCEEDED(e->get_CurrentAutomationId(&automationId)) && automationId) {
+            if (wcscmp(automationId, L"WidgetsButton") == 0) {
+                r.right = std::max<LONG>(r.right, r.left + widgetsMin);
+            }
+            SysFreeString(automationId);
+        }
+        // Skip elements that are empty, outside the taskbar, or cover almost all of it (containers).
         if (r.right <= r.left || r.bottom <= taskbar.top || r.top >= taskbar.bottom ||
             r.right - r.left > tbWidth / 2) {
             continue;
@@ -222,7 +232,7 @@ void TaskbarMeter::setSnapshot(const UsageSnapshot& snap) {
     m_snap = snap;
     m_hasSnapshot = true;
     if (attached()) {
-        render(); // độ rộng chữ có thể đổi; dùng vị trí nút đã đo
+        render(); // text width may change; reuse measured button positions
     }
 }
 
@@ -250,7 +260,7 @@ void TaskbarMeter::hide() {
 void TaskbarMeter::render() {
     const UINT dpi = GetDpiForWindow(m_taskbar);
     const float scale = static_cast<float>(dpi) / 96.0f;
-    // Taskbar tự ẩn: popup không trượt theo taskbar, nên ẩn đi (DisplayManager sẽ hiện tray icon).
+    // Auto-hide taskbar: the popup does not slide with it, so hide it (DisplayManager shows the tray icon).
     APPBARDATA abd{sizeof abd};
     if (SHAppBarMessage(ABM_GETSTATE, &abd) & ABS_AUTOHIDE) {
         hide();
@@ -263,7 +273,7 @@ void TaskbarMeter::render() {
         hide();
         return;
     }
-    GetWindowRect(trayWnd, &tray); // tọa độ màn hình
+    GetWindowRect(trayWnd, &tray); // screen coordinates
 
     const float heightDip = static_cast<float>(tb.bottom - tb.top) / scale;
     const int maxLines = heightDip >= 2 * kLineH + 8 ? 2 : 1;
@@ -277,7 +287,7 @@ void TaskbarMeter::render() {
 
     ComPtr<IDWriteTextFormat> fmt;
     dwriteFactory()->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL,
-                                      DWRITE_FONT_STRETCH_NORMAL, 12.0f, L"vi-vn", fmt.GetAddressOf());
+                                      DWRITE_FONT_STRETCH_NORMAL, 12.0f, L"en-us", fmt.GetAddressOf());
     if (!fmt) {
         return;
     }
@@ -298,18 +308,18 @@ void TaskbarMeter::render() {
     const int w = static_cast<int>(std::ceil(widthDip * scale));
     const int h = tb.bottom - tb.top;
     const int margin = static_cast<int>(kMarginRight * scale);
-    // Tìm khoảng trống giữa các nút; UIA lỗi thì coi như chỉ biết vùng khay.
+    // Find a gap between buttons; if UIA fails, assume only the tray area is known.
     std::optional<int> slotX = slot::findSlot(m_haveOccupied ? m_occupied : std::vector<slot::Interval>{},
                                               static_cast<int>(tb.left), static_cast<int>(tray.left), w, margin);
     if (!slotX || h <= 0) {
-        hide(); // hết chỗ → DisplayManager hiện tray icon
+        hide(); // no room → DisplayManager shows the tray icon
         return;
     }
     const int x = *slotX;
     SetWindowPos(m_hwnd, HWND_TOPMOST, x, tb.top, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     setShown(true);
 
-    // Vẽ vào DIB 32bpp premultiplied rồi UpdateLayeredWindow (alpha theo từng pixel).
+    // Draw into a premultiplied 32bpp DIB, then UpdateLayeredWindow (per-pixel alpha).
     BITMAPINFO bi{};
     bi.bmiHeader.biSize = sizeof bi.bmiHeader;
     bi.bmiHeader.biWidth = w;
@@ -336,7 +346,7 @@ void TaskbarMeter::render() {
         ComPtr<ID2D1SolidColorBrush> brush;
         rt->CreateSolidColorBrush(theme.text, brush.GetAddressOf());
         rt->BeginDraw();
-        // Alpha gần 0 nhưng khác 0 để cả vùng nhận click (pixel alpha = 0 sẽ cho click xuyên qua).
+        // Alpha near but not 0 so the whole area takes clicks (pixels with alpha = 0 let clicks through).
         rt->Clear(D2D1::ColorF(0, 0, 0, 0.01f));
         const float total = kLineH * static_cast<float>(lines.size());
         float y = (heightDip - total) / 2;
@@ -405,7 +415,7 @@ LRESULT CALLBACK TaskbarMeter::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
         }
         return 0;
     case WM_NCDESTROY:
-        // Explorer tắt/khởi động lại cũng hủy cửa sổ con này.
+        // Explorer exiting/restarting also destroys this child window.
         if (self->m_hwnd == hwnd) {
             self->m_hwnd = nullptr;
             self->setShown(false);

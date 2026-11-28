@@ -101,7 +101,7 @@ std::string formatCountdown(std::chrono::seconds remaining) {
     if (total < 0) {
         total = 0;
     }
-    long long minutesTotal = (total + 59) / 60; // làm tròn lên để không hiện 0:00 khi còn vài giây
+    long long minutesTotal = (total + 59) / 60; // round up so 0:00 is not shown while seconds remain
     long long h = minutesTotal / 60;
     long long m = minutesTotal % 60;
     char buf[32];

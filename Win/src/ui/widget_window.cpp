@@ -14,7 +14,7 @@ namespace {
 
 constexpr wchar_t kClassName[] = L"AIUsageMeter.Widget";
 
-// Bố cục (DIP)
+// Layout (DIP)
 constexpr float kWidth = 320;
 constexpr float kPad = 12;
 constexpr float kHeaderH = 24;
@@ -37,7 +37,7 @@ std::vector<const ProviderStatus*> visibleProviders(const UsageSnapshot& s) {
     return out;
 }
 
-// Ghi chú dưới provider: lỗi, hoặc "ước tính", hoặc "số liệu từ X phút trước".
+// Note under a provider: an error, or "Last updated X ago" when the data is stale.
 std::wstring noteFor(const ProviderStatus& p, SysSeconds now, bool& isWarning) {
     isWarning = false;
     if (p.lastError) {
@@ -45,7 +45,7 @@ std::wstring noteFor(const ProviderStatus& p, SysSeconds now, bool& isWarning) {
         return widen(errorText(*p.lastError, p.id));
     }
     if (p.dataAsOf && now - *p.dataAsOf > std::chrono::minutes(30)) {
-        return L"Số liệu từ lần cuối CLI chạy (" + widen(ageText(*p.dataAsOf, now)) + L" trước)";
+        return L"Last updated " + widen(ageText(*p.dataAsOf, now)) + L" ago";
     }
     return {};
 }
@@ -93,7 +93,7 @@ bool WidgetWindow::create(HINSTANCE instance, const WidgetConfig& cfg, Callbacks
     }
     m_dpi = GetDpiForWindow(m_hwnd);
 
-    // Bo góc + viền theo Windows 11 (bỏ qua lặng lẽ trên Windows 10).
+    // Rounded corners + border per Windows 11 (silently ignored on Windows 10).
     DWM_WINDOW_CORNER_PREFERENCE corner = DWMWCP_ROUND;
     DwmSetWindowAttribute(m_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof corner);
     BOOL dark = m_theme.dark;
@@ -101,7 +101,7 @@ bool WidgetWindow::create(HINSTANCE instance, const WidgetConfig& cfg, Callbacks
 
     createTextFormats();
 
-    // Vị trí: dùng vị trí đã lưu nếu còn nằm trên một màn hình, ngược lại góc dưới phải màn hình chính.
+    // Position: use the saved position if it is still on a monitor, else the primary monitor's bottom-right corner.
     int w = static_cast<int>(px(kWidth));
     int h = static_cast<int>(px(contentHeight()));
     bool placed = false;
@@ -128,7 +128,7 @@ void WidgetWindow::createTextFormats() {
     auto* dw = dwriteFactory();
     auto make = [&](float size, DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STYLE style, ComPtr<IDWriteTextFormat>& out) {
         out.Reset();
-        dw->CreateTextFormat(L"Segoe UI", nullptr, weight, style, DWRITE_FONT_STRETCH_NORMAL, size, L"vi-vn",
+        dw->CreateTextFormat(L"Segoe UI", nullptr, weight, style, DWRITE_FONT_STRETCH_NORMAL, size, L"en-us",
                              out.GetAddressOf());
         if (out) {
             out->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -233,7 +233,7 @@ bool WidgetWindow::ensureTarget() {
     }
     RECT rc{};
     GetClientRect(m_hwnd, &rc);
-    // Software: widget chỉ vẽ lại mỗi phút; tránh nạp driver GPU (hàng trăm MB working set dùng chung).
+    // Software: the widget redraws only once a minute; skip loading the GPU driver (hundreds of MB shared working set).
     auto props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
                                               D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE),
                                               static_cast<float>(m_dpi), static_cast<float>(m_dpi));
@@ -282,7 +282,7 @@ void WidgetWindow::drawBar(D2D1_RECT_F r, const UsageWindow& w) {
     if (fillW < 0.5f) {
         return;
     }
-    fillW = std::max(fillW, h); // đủ rộng để thấy đầu bo tròn
+    fillW = std::max(fillW, h); // wide enough to show the rounded end
     auto color = levelColor(m_theme, pct);
     if (w.confidence == Confidence::Estimated) {
         color.a = 0.55f;
@@ -304,7 +304,7 @@ void WidgetWindow::render() {
     auto providers = m_hasSnapshot ? visibleProviders(m_snap) : std::vector<const ProviderStatus*>{};
 
     if (!m_hasSnapshot || providers.empty()) {
-        drawText(m_hasSnapshot ? L"Không tìm thấy AI CLI nào (Claude Code, Codex)" : L"Đang tải…", m_body.Get(),
+        drawText(m_hasSnapshot ? L"No AI CLI found (Claude Code, Codex)" : L"Loading…", m_body.Get(),
                  D2D1::RectF(kPad, y, width - kPad, y + kRowH), m_theme.secondary);
     }
 
@@ -342,7 +342,7 @@ void WidgetWindow::render() {
             y += 1 + kGap;
         }
 
-        // Header: ● Tên   Gói                          ⟳ 1m
+        // Header: ● Name  Plan                          ⟳ 1m
         float cy = y + kHeaderH / 2;
         m_brush->SetColor(running ? m_theme.running : m_theme.idle);
         m_rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(kPad + 4, cy), 4, 4), m_brush.Get());
@@ -361,7 +361,7 @@ void WidgetWindow::render() {
         }
         y += kHeaderH;
 
-        // Các window: nhãn  ████░░░  68%  1:42
+        // Windows: label  ████░░░  68%  1:42
         for (const auto& w : p.windows) {
             bool est = w.confidence == Confidence::Estimated;
             drawText(widen(w.label), m_body.Get(), D2D1::RectF(kPad, y, kPad + kLabelW, y + kRowH), m_theme.secondary);
@@ -432,7 +432,7 @@ LRESULT WidgetWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_NCHITTEST: {
-        // Cả widget là vùng kéo để di chuyển.
+        // The whole widget is a drag area for moving it.
         LRESULT hit = DefWindowProcW(m_hwnd, msg, wp, lp);
         return hit == HTCLIENT ? HTCAPTION : hit;
     }
@@ -449,7 +449,7 @@ LRESULT WidgetWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     }
-    case WM_NCLBUTTONDBLCLK: return 0; // không phóng to
+    case WM_NCLBUTTONDBLCLK: return 0; // no maximize
     case WM_EXITSIZEMOVE: {
         RECT r{};
         GetWindowRect(m_hwnd, &r);

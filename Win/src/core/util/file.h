@@ -1,6 +1,6 @@
 #pragma once
 
-// Đọc file bằng C++ chuẩn (std::filesystem / fstream), dùng chung cho Win và Mac.
+// File reading with standard C++ (std::filesystem / fstream), shared by Win and Mac.
 
 #include "model/error.h"
 
@@ -14,16 +14,16 @@ namespace aum::fileutil {
 
 namespace fs = std::filesystem;
 
-// Đọc cả file (giới hạn maxBytes để tránh đọc nhầm file khổng lồ).
+// Read a whole file (capped at maxBytes to avoid accidentally reading a huge file).
 Result<std::string> readFile(const fs::path& path, std::uintmax_t maxBytes = 16u << 20);
 
-// Ghi file an toàn: ghi ra file tạm rồi rename.
+// Safe write: write to a temp file, then rename.
 Result<void> writeFileAtomic(const fs::path& path, std::string_view content);
 
-// Đọc phần cuối file (tối đa `bytes`), bỏ dòng đầu bị cắt dở. Dùng để tìm event mới nhất trong JSONL lớn.
+// Read the tail of a file (at most `bytes`), drops the cut first line. Used to find the latest event in a large JSONL.
 Result<std::string> readTail(const fs::path& path, std::uintmax_t bytes);
 
-// Gọi `fn` cho từng dòng không rỗng (bỏ '\r' cuối dòng). `fn` trả false để dừng sớm.
+// Call `fn` for each non-empty line (trailing '\r' stripped). `fn` returns false to stop early.
 void forEachLine(std::string_view text, const std::function<bool(std::string_view)>& fn);
 
 } // namespace aum::fileutil

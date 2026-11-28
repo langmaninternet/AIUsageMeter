@@ -28,7 +28,7 @@ std::string lastErrorText(const char* what) {
 } // namespace
 
 WinHttpClient::WinHttpClient() {
-    // AUTOMATIC_PROXY: dùng proxy của hệ thống (Win 8.1+). TLS do Windows lo.
+    // AUTOMATIC_PROXY: use the system proxy (Win 8.1+). Windows handles TLS.
     m_session = WinHttpOpen(L"AIUsageMeter/0.1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
                             WINHTTP_NO_PROXY_BYPASS, 0);
 }
@@ -76,7 +76,7 @@ Result<HttpResponse> WinHttpClient::send(const HttpRequest& req) {
     if (!request) {
         return fail(ErrorCode::Network, lastErrorText("WinHttpOpenRequest"));
     }
-    // Không theo redirect sang host khác để token không bị gửi đi nơi khác.
+    // Do not follow redirects to another host, so the token is never sent elsewhere.
     DWORD redirect = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
     WinHttpSetOption(request.h, WINHTTP_OPTION_REDIRECT_POLICY, &redirect, sizeof redirect);
     DWORD noCookies = WINHTTP_DISABLE_COOKIES;
@@ -88,7 +88,7 @@ Result<HttpResponse> WinHttpClient::send(const HttpRequest& req) {
     }
     BOOL ok = WinHttpSendRequest(request.h, headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : headers.c_str(),
                                  headers.empty() ? 0 : static_cast<DWORD>(-1L), WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
-    // Xóa bản sao header (chứa token) khỏi bộ nhớ càng sớm càng tốt.
+    // Wipe the header copy (contains the token) from memory as soon as possible.
     SecureZeroMemory(headers.data(), headers.size() * sizeof(wchar_t));
     if (!ok) {
         return fail(ErrorCode::Network, lastErrorText("WinHttpSendRequest"));

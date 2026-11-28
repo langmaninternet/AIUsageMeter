@@ -8,7 +8,7 @@ std::optional<int> findSlot(std::vector<Interval> occupied, int rangeLeft, int r
     if (width <= 0 || rangeRight - rangeLeft < width) {
         return std::nullopt;
     }
-    // Cắt vào dải, bỏ vùng rỗng, sắp xếp và gộp.
+    // Clip to the range, drop empty spans, sort and merge.
     std::vector<Interval> v;
     for (auto iv : occupied) {
         iv.left = std::max(iv.left, rangeLeft);
@@ -26,7 +26,7 @@ std::optional<int> findSlot(std::vector<Interval> occupied, int rangeLeft, int r
             merged.push_back(iv);
         }
     }
-    // Các khe trống, từ phải sang trái.
+    // Free gaps, from right to left.
     std::vector<Interval> gaps;
     int cursor = rangeRight;
     for (auto it = merged.rbegin(); it != merged.rend(); ++it) {
@@ -38,19 +38,15 @@ std::optional<int> findSlot(std::vector<Interval> occupied, int rangeLeft, int r
     if (cursor > rangeLeft) {
         gaps.push_back({rangeLeft, cursor});
     }
-    for (std::size_t i = 0; i < gaps.size(); ++i) {
-        const auto& g = gaps[i];
-        const bool touchesRight = g.right == rangeRight;
+    // Gaps are ordered right to left, so the gap next to the tray wins when it is wide enough.
+    // Always right-aligned: next to the app buttons / tray, as far as possible from what is on the left
+    // (e.g. the weather text of the Widgets button, which UI Automation under-reports).
+    for (const auto& g : gaps) {
         const bool touchesLeft = g.left == rangeLeft;
-        // Mép dải (mép taskbar / mép khay) không cần margin phía đó... trừ phía khay để không dính vào nút ^.
-        int need = width + (touchesLeft ? 0 : margin) + margin;
-        if (g.right - g.left < need) {
-            continue;
+        int need = width + (touchesLeft ? 0 : margin) + margin; // no margin needed at the taskbar's left edge
+        if (g.right - g.left >= need) {
+            return g.right - margin - width;
         }
-        if (i == 0 && touchesRight) {
-            return g.right - margin - width; // sát khay, căn phải
-        }
-        return g.left + (touchesLeft ? 0 : margin); // căn trái, ngay sau nội dung bên trái
     }
     return std::nullopt;
 }

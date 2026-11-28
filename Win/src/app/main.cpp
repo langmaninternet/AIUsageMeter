@@ -1,4 +1,4 @@
-// aum.exe: một binary, nhiều chế độ (docs/02-architecture.md#một-binary-hai-chế-độ).
+// aum.exe: one binary, several modes (docs/02-architecture.md#một-binary-hai-chế-độ).
 //   aum.exe                  widget (single instance)
 //   aum.exe --status [--json]
 

@@ -10,7 +10,7 @@
 namespace aum::ui {
 
 std::string localTime(SysSeconds t, SysSeconds now) {
-    static const char* kDays[] = {"CN", "T2", "T3", "T4", "T5", "T6", "T7"};
+    static const char* kDays[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
     std::chrono::local_seconds local;
     try {
         local = std::chrono::current_zone()->to_local(t);
@@ -59,21 +59,23 @@ std::string ageText(SysSeconds dataAsOf, SysSeconds now) {
 
 std::string errorText(const Error& e, ProviderId id) {
     switch (e.code) {
-    case ErrorCode::NotInstalled: return "Chưa cài đặt";
+    case ErrorCode::NotInstalled: return "Not installed";
     case ErrorCode::NotAuthenticated:
-        return id == ProviderId::Claude ? "Chưa đăng nhập Claude Code" : "Chưa đăng nhập";
-    case ErrorCode::TokenExpired: return "Phiên đăng nhập hết hạn, mở Claude Code để làm mới";
-    case ErrorCode::Network: return "Lỗi mạng, đang dùng số ước tính";
+        return id == ProviderId::Claude ? "Not signed in to Claude Code" : "Not signed in to Codex";
+    case ErrorCode::TokenExpired:
+        return id == ProviderId::Claude ? "Sign-in expired, open Claude Code to renew it"
+                                        : "Sign-in expired, open Codex to renew it";
+    case ErrorCode::Network: return "Network error";
     case ErrorCode::Http:
         if (e.httpStatus == 429) {
-            return "Bị giới hạn tần suất, thử lại sau";
+            return "Rate limited by the server, retrying later";
         }
-        return "Máy chủ trả lỗi HTTP " + std::to_string(e.httpStatus);
-    case ErrorCode::Parse: return "Định dạng dữ liệu đã thay đổi";
+        return "Server error (HTTP " + std::to_string(e.httpStatus) + ")";
+    case ErrorCode::Parse: return "Data format has changed";
     case ErrorCode::NoData:
-        return id == ProviderId::Codex ? "Chưa có số liệu (chạy Codex một lần)" : "Chưa có số liệu";
-    case ErrorCode::Io: return "Không đọc được dữ liệu";
-    default: return "Lỗi: " + e.message;
+        return id == ProviderId::Codex ? "No data yet (run Codex once)" : "No data yet";
+    case ErrorCode::Io: return "Cannot read data";
+    default: return "Error: " + e.message;
     }
 }
 

@@ -1,7 +1,7 @@
 #pragma once
 
-// DOM JSON tối giản (ADR 0002). Đủ cho: đọc response/credential/JSONL, ghi config và --status --json.
-// Số lưu dạng double (số nguyên chính xác tới 2^53, đủ cho epoch giây/mili giây).
+// Minimal JSON DOM (ADR 0002). Enough for: reading responses/credentials/JSONL, writing config and --status --json.
+// Numbers are stored as double (integers exact up to 2^53, enough for epoch seconds/milliseconds).
 
 #include "model/error.h"
 
@@ -17,7 +17,7 @@ namespace aum::json {
 
 class Value;
 using Array = std::vector<Value>;
-using Object = std::vector<std::pair<std::string, Value>>; // giữ thứ tự key
+using Object = std::vector<std::pair<std::string, Value>>; // preserves key order
 
 class Value {
 public:
@@ -46,7 +46,7 @@ public:
     bool isArray() const { return type() == Type::Array; }
     bool isObject() const { return type() == Type::Object; }
 
-    // Truy cập an toàn: sai kiểu / thiếu key trả về Value null tĩnh, không ném lỗi.
+    // Safe access: wrong type / missing key returns a static null Value, never throws.
     const Value& operator[](std::string_view key) const;
     const Value& operator[](std::size_t index) const;
     bool contains(std::string_view key) const;
@@ -63,7 +63,7 @@ public:
     const Array* asArray() const { return std::get_if<Array>(&m_v); }
     const Object* asObject() const { return std::get_if<Object>(&m_v); }
 
-    // Ghi: nếu Value đang null thì tự chuyển thành object/array.
+    // Write: a null Value is converted to an object/array automatically.
     Value& set(std::string_view key, Value v);
     Value& push(Value v);
 
@@ -73,7 +73,7 @@ private:
 
 Result<Value> parse(std::string_view text);
 
-// indent < 0: một dòng, không khoảng trắng (dùng cho JSONL).
+// indent < 0: single line, no whitespace (used for JSONL).
 std::string dump(const Value& v, int indent = -1);
 
 } // namespace aum::json

@@ -3,7 +3,7 @@
 namespace aum {
 
 namespace {
-constexpr auto kResetTolerance = std::chrono::minutes(2); // resets_at dao động vài giây giữa các lần đọc
+constexpr auto kResetTolerance = std::chrono::minutes(2); // resets_at jitters by a few seconds between reads
 }
 
 unsigned AlertTracker::firedFor(double percent) const {
@@ -33,20 +33,20 @@ std::vector<Alert> AlertTracker::update(const UsageSnapshot& snap) {
             State& st = it->second;
             bool reset = false;
             if (st.resetsAt && pct < st.percent) {
-                // Window mới: resetsAt dời ra sau, hoặc mất resetsAt (Codex: window cũ đã hết hạn).
+                // New window: resetsAt moved later, or resetsAt disappeared (Codex: the old window expired).
                 reset = !w.resetsAt || *w.resetsAt > *st.resetsAt + kResetTolerance;
             }
             if (reset) {
                 if (st.percent > 0) {
                     out.push_back(Alert{Alert::Kind::Reset, p.id, w.label, 0, pct});
                 }
-                st.fired = firedFor(pct); // ngưỡng đã vượt ngay trong window mới thì không báo lại
+                st.fired = firedFor(pct); // thresholds already crossed in the new window are not re-alerted
             }
             for (std::size_t i = 0; i < m_thresholds.size(); ++i) {
                 unsigned bit = 1u << i;
                 if (pct >= m_thresholds[i] && !(st.fired & bit)) {
                     st.fired |= bit;
-                    // Vượt nhiều ngưỡng cùng lúc thì chỉ báo ngưỡng cao nhất.
+                    // If several thresholds are crossed at once, alert only the highest.
                     if (!out.empty() && out.back().kind == Alert::Kind::Threshold && out.back().provider == p.id &&
                         out.back().windowLabel == w.label) {
                         out.back().threshold = m_thresholds[i];

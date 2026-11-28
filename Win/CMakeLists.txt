@@ -13,11 +13,11 @@ option(AUM_BUILD_TESTS "Build unit tests" ON)
 option(AUM_BUILD_APP "Build the Windows app (aum.exe)" ON)
 
 if(MSVC)
-    # Static CRT: một file exe chạy được không cần VC++ redist.
+    # Static CRT: a single exe that runs without the VC++ redist.
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     add_compile_options(/W4 /permissive- /utf-8 /Zc:__cplusplus /EHsc)
     add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
-    # Tối ưu kích thước cho bản Release (mục tiêu exe < 2 MB).
+    # Optimize Release builds for size (target: exe < 2 MB).
     set(CMAKE_CXX_FLAGS_RELEASE "/O1 /Gy /Gw /GL /DNDEBUG")
     add_link_options("$<$<CONFIG:Release,MinSizeRel>:/LTCG;/OPT:REF;/OPT:ICF>")
 endif()

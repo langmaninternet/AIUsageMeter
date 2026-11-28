@@ -1,4 +1,4 @@
-# aum.exe: shell Windows (platform services + UI) trên nền aum_core.
+# aum.exe: Windows shell (platform services + UI) on top of aum_core.
 add_library(aum_platform STATIC
     platform/win_util.cpp
     platform/win_http_client.cpp
@@ -20,6 +20,6 @@ add_executable(aum WIN32
 )
 target_link_libraries(aum PRIVATE aum_platform d2d1 dwrite windowscodecs dwmapi)
 if(MSVC)
-    # Manifest tự viết trong aum.rc (Per-Monitor V2 DPI, UTF-8 code page, common controls v6).
+    # Hand-written manifest in aum.rc (Per-Monitor V2 DPI, UTF-8 code page, common controls v6).
     target_link_options(aum PRIVATE /MANIFEST:NO)
 endif()

@@ -22,9 +22,9 @@ constexpr wchar_t kMutexName[] = L"Local\\AIUsageMeter.SingleInstance";
 constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kRunValue[] = L"AIUsageMeter";
 
-constexpr UINT WM_APP_SNAPSHOT = WM_APP + 1; // lParam = UsageSnapshot* (heap, host giải phóng)
+constexpr UINT WM_APP_SNAPSHOT = WM_APP + 1; // lParam = UsageSnapshot* (heap, freed by the host)
 constexpr UINT WM_APP_TRAY = WM_APP + 2;
-constexpr UINT WM_APP_SHOW = WM_APP + 3; // instance thứ hai yêu cầu hiện widget
+constexpr UINT WM_APP_SHOW = WM_APP + 3; // a second instance asks to show the widget
 constexpr UINT_PTR kMinuteTimer = 1;
 
 enum MenuId : UINT {
@@ -72,7 +72,7 @@ void setAutoStart(bool enable) {
     RegCloseKey(key);
 }
 
-// Hẹn timer tới đầu phút kế tiếp để đồng hồ đếm ngược đổi đúng lúc (CPU ~0% giữa các lần).
+// Set the timer for the start of the next minute so countdowns tick on time (CPU ~0% in between).
 void armMinuteTimer(HWND hwnd) {
     auto now = std::chrono::system_clock::now();
     auto next = std::chrono::ceil<std::chrono::minutes>(now + std::chrono::milliseconds(1));
@@ -90,7 +90,7 @@ public:
         if (auto cfg = loadConfig(m_configPath)) {
             m_cfg = *cfg;
         } else {
-            // File cấu hình hỏng: dùng mặc định nhưng không ghi đè file của người dùng.
+            // Corrupt config file: use defaults but do not overwrite the user's file.
             m_configWritable = false;
         }
 
@@ -99,7 +99,7 @@ public:
         wc.hInstance = m_instance;
         wc.lpszClassName = kHostClass;
         RegisterClassExW(&wc);
-        // Cửa sổ top-level ẩn (không phải message-only) để nhận broadcast TaskbarCreated / WM_SETTINGCHANGE.
+        // Hidden top-level window (not message-only) to receive TaskbarCreated / WM_SETTINGCHANGE broadcasts.
         m_host = CreateWindowExW(WS_EX_TOOLWINDOW, kHostClass, L"AIUsageMeter", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr,
                                  m_instance, this);
         if (!m_host) {
@@ -132,7 +132,7 @@ public:
             DispatchMessageW(&msg);
         }
         m_service.stop();
-        // Giải phóng snapshot còn nằm trong hàng đợi.
+        // Free snapshots still left in the queue.
         while (PeekMessageW(&msg, nullptr, WM_APP_SNAPSHOT, WM_APP_SNAPSHOT, PM_REMOVE)) {
             delete reinterpret_cast<UsageSnapshot*>(msg.lParam);
         }
@@ -158,12 +158,12 @@ private:
 
     void save() {
         if (m_configWritable) {
-            (void)saveConfig(m_configPath, m_cfg); // lỗi ghi không làm gián đoạn app
+            (void)saveConfig(m_configPath, m_cfg); // a write error does not interrupt the app
         }
     }
 
-    // DisplayManager: luôn có ít nhất một chỗ nhìn thấy app trên taskbar (docs/05-ui-widget.md).
-    // Meter không gắn được, bị tắt, hoặc taskbar đang tự ẩn → hiện tray icon.
+    // DisplayManager: the app is always visible in at least one place on the taskbar (docs/05-ui-widget.md).
+    // Meter failed to attach, is disabled, or the taskbar auto-hides → show the tray icon.
     bool taskbarMeterVisible() const {
         if (!m_cfg.display.taskbarMeter || !m_meter.shown()) {
             return false;
@@ -208,10 +208,10 @@ private:
         for (const auto& a : m_alerts.update(m_snap)) {
             std::wstring name = widen(displayName(a.provider));
             if (a.kind == Alert::Kind::Reset) {
-                m_tray.notify(name + L": quota " + widen(a.windowLabel) + L" đã reset", L"Bắt đầu window mới.");
+                m_tray.notify(name + L": " + widen(a.windowLabel) + L" limit has reset", L"A new usage window has started.");
             } else {
-                m_tray.notify(name + L": đã dùng " + std::to_wstring(a.threshold) + L"% quota " + widen(a.windowLabel),
-                              L"Hiện tại " + widen(percentText(UsageWindow{.usedPercent = a.usedPercent})) + L".");
+                m_tray.notify(name + L": " + std::to_wstring(a.threshold) + L"% of the " + widen(a.windowLabel) + L" limit used",
+                              L"Now at " + widen(percentText(UsageWindow{.usedPercent = a.usedPercent})) + L".");
             }
         }
     }
@@ -221,19 +221,19 @@ private:
         auto item = [&](UINT id, const wchar_t* text, bool checked = false) {
             AppendMenuW(menu, MF_STRING | (checked ? MF_CHECKED : 0), id, text);
         };
-        item(IdRefresh, L"Làm mới");
+        item(IdRefresh, L"Refresh");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        item(IdShowWidget, L"Hiện widget", m_cfg.display.desktopWidget);
-        item(IdTaskbarMeter, L"Hiện trên taskbar", m_cfg.display.taskbarMeter);
-        item(IdTopmost, L"Luôn nằm trên", m_cfg.widget.alwaysOnTop);
-        item(IdCompact, L"Thu gọn", m_cfg.widget.compact);
+        item(IdShowWidget, L"Show widget", m_cfg.display.desktopWidget);
+        item(IdTaskbarMeter, L"Show on taskbar", m_cfg.display.taskbarMeter);
+        item(IdTopmost, L"Always on top", m_cfg.widget.alwaysOnTop);
+        item(IdCompact, L"Compact", m_cfg.widget.compact);
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        item(IdAutoStart, L"Khởi động cùng Windows", autoStartEnabled());
-        item(IdOpenConfig, L"Mở thư mục cấu hình");
+        item(IdAutoStart, L"Start with Windows", autoStartEnabled());
+        item(IdOpenConfig, L"Open settings folder");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        item(IdExit, L"Thoát");
+        item(IdExit, L"Exit");
 
-        SetForegroundWindow(m_host); // để menu đóng khi click ra ngoài
+        SetForegroundWindow(m_host); // so the menu closes when clicking outside
         UINT cmd = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, pt.x, pt.y, m_host, nullptr);
         DestroyMenu(menu);
         PostMessageW(m_host, WM_NULL, 0, 0);
@@ -304,7 +304,7 @@ private:
 
     LRESULT handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (msg == m_taskbarCreatedMsg && m_taskbarCreatedMsg != 0) {
-            // Explorer khởi động lại: tray icon và meter cũ đã mất, gắn lại.
+            // Explorer restarted: the old tray icon and meter are gone, re-attach.
             m_tray.remove();
             m_meter.detach();
             applyDisplay();
@@ -333,7 +333,7 @@ private:
                 KillTimer(hwnd, kMinuteTimer);
                 m_widget.invalidate();
                 m_meter.refresh();
-                applyDisplay(); // gắn lại meter nếu bị mất, bật/tắt tray tương ứng
+                applyDisplay(); // re-attach the meter if lost, toggle the tray accordingly
                 if (m_hasSnapshot) {
                     m_tray.update(m_snap, nowSeconds());
                 }
@@ -342,7 +342,7 @@ private:
             return 0;
         case WM_POWERBROADCAST:
             if (wp == PBT_APMRESUMEAUTOMATIC) {
-                m_service.requestRefresh(); // vừa thức dậy sau sleep
+                m_service.requestRefresh(); // just woke up from sleep
             }
             return TRUE;
         case WM_DISPLAYCHANGE:
@@ -351,10 +351,10 @@ private:
             applyDisplay();
             return 0;
         case WM_SETTINGCHANGE:
-            m_meter.refresh(); // theme taskbar, taskbar tự ẩn…
+            m_meter.refresh(); // taskbar theme, taskbar auto-hide…
             applyDisplay();
             if (m_hasSnapshot) {
-                m_tray.update(m_snap, nowSeconds()); // theme taskbar có thể vừa đổi
+                m_tray.update(m_snap, nowSeconds()); // the taskbar theme may have just changed
             }
             return 0;
         case WM_DESTROY: PostQuitMessage(0); return 0;
@@ -383,7 +383,7 @@ int runApp(HINSTANCE instance, UsageService& service, IEnvironment& env) {
         App app(instance, service, env);
         rc = app.run();
     }
-    // Không gọi CoUninitialize: factory WIC/D2D là biến tĩnh, release sau đó sẽ lỗi; process thoát ngay sau đây.
+    // No CoUninitialize: WIC/D2D factories are statics and releasing them later would fail; the process exits next.
     if (mutex) {
         ReleaseMutex(mutex);
         CloseHandle(mutex);
