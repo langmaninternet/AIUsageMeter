@@ -62,13 +62,13 @@ Requirements: Visual Studio 2022/2026 with the C++ workload (MSVC x64). CMake an
 cd Win
 .\scripts\build.ps1                  # debug: configure + build + run tests
 .\scripts\build.ps1 -Preset release  # release (size-optimized)
-.\build\release\src\aum.exe --status          # print usage
-.\build\release\src\aum.exe --status --json   # as JSON
+..\..\Build\AIUsageMeter\release\src\aum.exe --status          # print usage
+..\..\Build\AIUsageMeter\release\src\aum.exe --status --json   # as JSON
 ```
 
 - `build.ps1` locates Visual Studio via `vswhere` and loads `vcvars64`. In a Developer PowerShell you can call `cmake --preset debug`, `cmake --build --preset debug`, `ctest --preset debug` directly.
 - VS Code: open the repo root and press **F5** (`.vscode/launch.json` builds the debug preset via `build.ps1 -NoTest`, then launches `aum.exe` under `cppvsdbg`). Needs the C/C++ extension (`ms-vscode.cpptools`).
-- Output: `Win/build/<preset>/` (gitignored). Tests: `Win/build/<preset>/tests/aum_tests.exe [filter]`.
+- **All build output and intermediate files live outside the repo**, in `Build\AIUsageMeter\<preset>\` beside the repo folder (`D:\Work\Build\AIUsageMeter\` when the repo is `D:\Work\AIUsageMeter`; set by `binaryDir` in `Win/CMakePresets.json`). Delete that folder at any time to clean everything. Tests: `D:\Work\Build\AIUsageMeter\<preset>\tests\aum_tests.exe [filter]`.
 - Test fixtures live in `Win/tests/fixtures/` and **contain only fake data**.
 
 ## Git

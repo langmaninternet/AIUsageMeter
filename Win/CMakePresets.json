@@ -5,7 +5,7 @@
       "name": "base",
       "hidden": true,
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build/${presetName}",
+      "binaryDir": "${sourceDir}/../../Build/AIUsageMeter/${presetName}",
       "cacheVariables": {
         "CMAKE_CXX_COMPILER": "cl"
       }
